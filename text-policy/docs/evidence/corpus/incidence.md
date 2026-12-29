@@ -68,6 +68,7 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/source-controls@1` | · | · | · | · | · | · | · | · |
 | `rule/replacement-characters@1` | · | · | · | · | · | · | · | · |
 | `rule/apostrophe-variants@1` | · | · | · | · | · | · | · | · |
+| `rule/ideographic-space@1` | · | · | · | · | · | · | · | · |
 | `repertoire/arabic-script@1` | 1000 | 1000 | 1000 | 768 | 52 | 1000 | 1000 | 1000 |
 | `repertoire/cyrillic-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
 | `repertoire/east-asian-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 111 | 1000 | 1000 |
@@ -203,18 +204,18 @@ Each sentence was checked as it stands under `prose` and `label` with any writin
 | Violates `detached-marks@1` | · | · | 1 | · | 2 | · | 1 | 8 |
 | **`label`** | | | | | | | | |
 | Passed unchanged | 996 | 847 | 774 | 959 | 967 | 997 | 878 | 696 |
-| Passed with repairs | · | 146 | 221 | 37 | 28 | · | 111 | 293 |
-| Repaired by `non-nfc@1` | · | · | · | · | 9 | · | 88 | 291 |
+| Passed with repairs | 1 | 150 | 222 | 37 | 28 | · | 118 | 293 |
+| Repaired by `non-nfc@1` | · | · | · | · | 9 | · | 89 | 291 |
 | Repaired by `paste-debris@1` | · | · | 2 | 34 | · | · | 7 | · |
 | Repaired by `space-variants@1` | · | 146 | · | · | · | · | · | · |
 | Repaired by `outer-whitespace@1` | · | 2 | 219 | 3 | 19 | · | 16 | 2 |
-| Refused | 1 | 4 | 2 | 1 | 2 | · | 8 | 8 |
-| Violates `repeated-spaces@1` | 1 | 4 | 1 | · | · | · | 7 | · |
+| Repaired by `repeated-spaces@1` | 1 | 4 | 1 | · | · | · | 7 | · |
+| Refused | · | · | 1 | 1 | 2 | · | 1 | 8 |
 | Violates `detached-marks@1` | · | · | 1 | · | 2 | · | 1 | 8 |
 | Violates `mixed-script-words@1` | · | · | · | 1 | · | · | · | · |
 <!-- END TABLE: decisions -->
 
-The fields refuse ordinary edited text only for its own typing errors and the one lookalike: `prose` refuses 12 of the 7,976 sentences, each for an accent or vowel sign with no letter to attach to, and `label` also refuses the 13 with a double space and the Persian sentence with a Latin letter in a word.
+The fields refuse ordinary edited text only for its own typing errors and the one lookalike: `prose` refuses 12 of the 7,976 sentences, each for an accent or vowel sign with no letter to attach to, and `label` also refuses the Persian sentence with a Latin letter in a word; it writes one space for the double spaces of 13 sentences.
 
 With `latin-text` in place of any writing system, the English, French and Yoruba sentences give these decisions.
 
@@ -232,12 +233,12 @@ With `latin-text` in place of any writing system, the English, French and Yoruba
 | Violates `repertoire` | · | · | 41 |
 | **`label`** | | | |
 | Passed unchanged | 996 | 847 | 681 |
-| Passed with repairs | · | 146 | 275 |
+| Passed with repairs | 1 | 150 | 275 |
 | Repaired by `non-nfc@1` | · | · | 273 |
 | Repaired by `space-variants@1` | · | 146 | · |
 | Repaired by `outer-whitespace@1` | · | 2 | 2 |
-| Refused | 1 | 4 | 41 |
-| Violates `repeated-spaces@1` | 1 | 4 | · |
+| Repaired by `repeated-spaces@1` | 1 | 4 | · |
+| Refused | · | · | 41 |
 | Violates `detached-marks@1` | · | · | 8 |
 | Violates `repertoire` | · | · | 41 |
 <!-- END TABLE: decisions-latin -->
@@ -320,7 +321,7 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `altered/cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script word: p[<0430>]ypal · Cyrillic U+0430` |
 | `altered/zwsp-command` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Hidden spacing: U+200B` |
 | `altered/rlo-filename` | refuses: `bidi-controls@1`, `invisibles@1` | refuses: `bidi-controls@1`, `invisibles@1` | warns: `Direction override: U+202E` |
-| `altered/bell` | refuses: `controls-except-lf@1` | refuses: `controls-except-lf@1` | warns: `Control character: U+0007 CONTROL` |
+| `altered/bell` | refuses: `controls-except-tab-lf@1` | refuses: `controls-except-lf@1` | warns: `Control character: U+0007 CONTROL` |
 | `altered/mixed-digits` | passes | passes | names: `No warnings · Latin and Arabic/Thaana/Yezidi text` |
 | `altered/zalgo` | refuses: `excessive-marks@1` | refuses: `excessive-marks@1` | warns: `Excessive combining marks: U+0301 U+0302 U+0303 U+0304 U+0306 U+0307 U+0308 U+030A` |
 | `altered/trailing-spaces` | repairs `line-end-whitespace@1` | repairs `outer-whitespace@1` | names: `No warnings · Latin text` |

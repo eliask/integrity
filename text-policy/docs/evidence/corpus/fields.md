@@ -1,17 +1,17 @@
 # What field policies do to real values
 
-On 93,348 real values of twelve kinds of field, the field policies refuse almost nothing a person wrote except one class: `prose` refuses the ideographic space that Japanese input methods type beside Latin words, in 31 per thousand Japanese Stack Overflow posts and 4 per thousand comments. A Japanese forum field that must take them can permit `nonstandard-separators`, which then also passes U+2028, U+2029 and the Ogham space. Every other class of legitimate text the policies refuse or wrongly repair is at most 0.4 per thousand samples of a field; the remaining refusals are real problems or damage in the source.
+On 93,348 real values of twelve kinds of field, the field policies refuse almost nothing a person wrote except one class: `prose` refuses the ideographic space that Japanese input methods type beside Latin words, in 31 per thousand Japanese Stack Overflow posts and 4 per thousand comments. A Japanese forum field that must take them permits `ideographic-space` (`prose:any:ideographic-space=permit`), which keeps U+3000 and changes nothing else. Every other class of legitimate text the policies refuse or wrongly repair is at most 0.4 per thousand samples of a field; the remaining refusals are real problems or damage in the source.
 
 ## Findings
 
 **Tabs and repeated spaces.** `prose` passes U+0009 CHARACTER TABULATION and refuses the other control characters (`controls-except-tab-lf`), so no commit message and no Enron email body was refused for a tab: GCC's tab-indented ChangeLog entries, forwarded headers, quoted text and tables pass. `label` writes one space for each run of two or more spaces (`repeated-spaces`) and for each tab (`controls-except-lf`), as a one-line display shows them: it repaired runs in 171 of 5,000 email subjects, 32 of 9,469 commit subjects, 8 of 21,000 person names and 2 of 6,000 post titles, from report generators, typing slips and header folding, and tabs in 18 email subjects and 1 commit subject, between a product and its version or where an earlier mail system wrapped the subject.
 
-**The ideographic space beside Latin words.** Japanese input methods type U+3000 IDEOGRAPHIC SPACE for the space bar in Japanese input mode, so Japanese writers put it between Latin words, before code names and at the start of an indented line. `nonstandard-separators` refuses it under `prose` when no East Asian letter, listed punctuation or fullwidth form touches it, and `space-variants` replaces it with an ordinary space under `label`. It refused 93 of 3,000 Japanese Stack Overflow posts and 12 of 3,000 comments for U+3000 in sentences, and flattened it in 7 of 3,000 titles, as in "Python", U+3000, "venv". A further 52 posts and comments had it inside code, where it breaks a command a reader copies: a real problem. Judging U+3000 by whether its line holds an East Asian letter would pass 54 of the 105 refused posts and comments; in the other 51, some U+3000 stands on a line with no East Asian letter. The rule still judges it by its neighbours.
+**The ideographic space beside Latin words.** Japanese input methods type U+3000 IDEOGRAPHIC SPACE for the space bar in Japanese input mode, so Japanese writers put it between Latin words, before code names and at the start of an indented line. `ideographic-space` refuses it under `prose` when no East Asian letter, listed punctuation or fullwidth form touches it, and replaces it with an ordinary space under `label`; permitting the rule keeps it in both, and U+2028, U+2029 and the Ogham space stay refused. It refused 93 of 3,000 Japanese Stack Overflow posts and 12 of 3,000 comments for U+3000 in sentences, and flattened it in 7 of 3,000 titles, as in "Python", U+3000, "venv". A further 52 posts and comments had it inside code, where it breaks a command a reader copies: a real problem. Judging U+3000 by whether its line holds an East Asian letter would pass 54 of the 105 refused posts and comments; in the other 51, some U+3000 stands on a line with no East Asian letter. The rule still judges it by its neighbours.
 
 **Lookalike letters that are orthography.** `mixed-script-words` refused 6 of 60 sampled Ossetian person names, which write the Cyrillic letter U+04D5 with the identical Latin U+00E6 LATIN SMALL LETTER AE, and 1 Chechen name that writes the palochka (U+04C0) as Latin capital I. No orthography reference, CLDR or Unicode document found states that these writers substitute the Latin letters: the Unicode names list and confusable data say only that the letters look alike, which is also what makes a substitution a spoof, so the policies still refuse these names. The other 5 mixed-script names are real substitutions, such as Cyrillic a and o in a Latin name.
 
 **Smaller classes.**
-- `detached-marks` refused an umlaut written after a hyphen in the dictionary notation of a German plural: a mark has a base only on a letter, number or symbol, or on U+00A0 NO-BREAK SPACE or U+25CC DOTTED CIRCLE, where the Unicode Standard shows a mark alone. In one Unicode tools commit subject, `label` replaced the no-break space under a Telugu sign with an ordinary space before the check, which leaves the sign detached; `prose` passes the same text.
+- `detached-marks` refused an umlaut written after a hyphen in the dictionary notation of a German plural: a mark has a base only on a letter, number or symbol, or on U+00A0 NO-BREAK SPACE or U+25CC DOTTED CIRCLE, where the Unicode Standard shows a mark alone. A no-break space directly before a mark is that mark's base, so `label` keeps it, as under the Telugu vowel sign a Unicode tools commit subject names.
 - `non-nfc` replaced U+0387 GREEK ANO TELEIA with U+00B7 in a commit message about U+0387: canonically equivalent, but no longer the character it names.
 
 **Titles.** The post title field is `label` with `styled-alphanumerics` permitted, so circled digits numbering steps in Japanese titles and a cited double-struck Z pass; a title gives up only the check against names spelled in styled lookalike letters. No title was refused.
@@ -75,7 +75,7 @@ Samples per thousand. A dot means none.
 | --- | --- | ---: | ---: | ---: | ---: |
 | comment | `prose:any:line-end-whitespace=permit` | 6000 | 995 | 0.5 | 4.5 |
 | commit-message | `prose:any` | 9469 | 995 | 5.3 | · |
-| commit-subject | `label:any` | 9469 | 996 | 4.2 | 0.2 |
+| commit-subject | `label:any` | 9469 | 996 | 4.2 | 0.1 |
 | email-body | `prose:any:line-end-whitespace=permit` | 5000 | 957 | 13 | 30 |
 | email-display-name | `label:any:graphemes=..64` | 4717 | 999 | 0.4 | 0.2 |
 | email-subject | `label:any:graphemes=..200` | 5000 | 963 | 36 | 0.8 |
@@ -212,7 +212,7 @@ Each table gives samples and samples per thousand for each outcome and rule, the
 | Refused | 27 | 4.5 |
 | repaired by `non-nfc` | 2 | 0.3 |
 | repaired by `paste-debris` | 1 | 0.2 |
-| refused by `nonstandard-separators` | 15 | 2.5 |
+| refused by `ideographic-space` | 15 | 2.5 |
 | refused by `invisibles` | 12 | 2.0 |
 
 | Disposition | Samples | Kind | Count |
@@ -242,8 +242,9 @@ Each table gives samples and samples per thousand for each outcome and rule, the
 | repaired by `cr` | 5251 | 875 |
 | repaired by `non-nfc` | 7 | 1.2 |
 | repaired by `paste-debris` | 4 | 0.7 |
-| refused by `nonstandard-separators` | 145 | 24 |
+| refused by `ideographic-space` | 144 | 24 |
 | refused by `invisibles` | 4 | 0.7 |
+| refused by `nonstandard-separators` | 3 | 0.5 |
 | refused by `replacement-characters` | 2 | 0.3 |
 | refused by `bidi-controls` | 1 | 0.2 |
 | refused by `detached-marks` | 1 | 0.2 |
@@ -251,12 +252,12 @@ Each table gives samples and samples per thousand for each outcome and rule, the
 | Disposition | Samples | Kind | Count |
 | --- | --- | --- | ---: |
 | `ideographic-space-in-prose` | refused | false-refusal | 93 |
-| `fullwidth-space-in-code` | refused | real | 49 |
+| `fullwidth-space-in-code` | refused | real | 47 |
+| `pasted-line-separator` | refused | real | 3 |
 | `stackexchange-break-pairs` | refused | noise | 3 |
 | `replacement-characters` | refused | real | 2 |
 | `mark-shown-alone` | refused | false-refusal | 1 |
 | `pasted-bidi-embedding` | refused | real | 1 |
-| `pasted-line-separator` | refused | real | 1 |
 | `crlf-from-forms` | repaired | real | 5251 |
 | `nfc-decomposed` | repaired | real | 7 |
 | `paste-debris-removed` | repaired | real | 4 |
@@ -277,11 +278,12 @@ Each table gives samples and samples per thousand for each outcome and rule, the
 | Unchanged | 5980 | 997 |
 | Repaired | 20 | 3.3 |
 | Refused | 0 | · |
-| repaired by `space-variants` | 9 | 1.5 |
+| repaired by `ideographic-space` | 7 | 1.2 |
 | repaired by `non-nfc` | 3 | 0.5 |
 | repaired by `apostrophe-variants` | 2 | 0.3 |
 | repaired by `repeated-spaces` | 2 | 0.3 |
 | repaired by `soft-hyphens` | 2 | 0.3 |
+| repaired by `space-variants` | 2 | 0.3 |
 | repaired by `paste-debris` | 1 | 0.2 |
 | repaired by `word-joiners` | 1 | 0.2 |
 
@@ -309,19 +311,17 @@ Each table gives samples and samples per thousand for each outcome and rule, the
 
 | Outcome | Samples | Per thousand |
 | --- | ---: | ---: |
-| Unchanged | 9427 | 996 |
+| Unchanged | 9428 | 996 |
 | Repaired | 40 | 4.2 |
-| Refused | 2 | 0.2 |
+| Refused | 1 | 0.1 |
 | repaired by `repeated-spaces` | 32 | 3.4 |
 | repaired by `outer-whitespace` | 8 | 0.8 |
 | repaired by `controls-except-lf` | 1 | 0.1 |
-| refused by `detached-marks` | 1 | 0.1 |
 | refused by `mixed-script-words` | 1 | 0.1 |
 
 | Disposition | Samples | Kind | Count |
 | --- | --- | --- | ---: |
 | `homoglyph-typo` | refused | real | 1 |
-| `mark-shown-alone` | refused | false-refusal | 1 |
 | `repeated-spaces-collapsed` | repaired | real | 32 |
 | `outer-whitespace` | repaired | real | 8 |
 | `tab-in-label-replaced` | repaired | real | 1 |
@@ -329,7 +329,7 @@ Each table gives samples and samples per thousand for each outcome and rule, the
 | Source | Samples | Unchanged | Repaired | Refused |
 | --- | ---: | ---: | ---: | ---: |
 | `flagship` | 7122 | 995 | 4.8 | · |
-| `unicode` | 2347 | 997 | 2.6 | 0.9 |
+| `unicode` | 2347 | 997 | 2.6 | 0.4 |
 <!-- END TABLE: field-commit-subject -->
 
 ### Commit messages

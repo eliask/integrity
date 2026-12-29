@@ -203,7 +203,7 @@ Estimated pinned-data table sizes (Unicode 18.0.0):
 
 - **Agree accept:** 201,626 (99.13%). **Agree refuse:** 205 (0.10%).
 - **`prose` only (1,469):** `derived-disallowed` (1,160, mostly `U+0640` tatweel and direction marks), `contexto-middle-dot` (159), `contextj-zwnj` (85), `contexto-mixed-arabic-digits` (51), `contextj-zwj` (14). **`prose` is right** on prose punctuation, tatweel, Bengali ra-phala and Marathi `U+0905 U+200D U+0945`.
-- **`FreeformClass` only (88):** `detached-marks` (76, e.g. `acm_Arab/0360`), `nonstandard-separators` (12, e.g. `hrv_Latn/0016` with stray `U+3000` in Croatian text). **`prose` is right**.
+- **`FreeformClass` only (88):** `detached-marks` (76, e.g. `acm_Arab/0360`), `ideographic-space` (12, e.g. `hrv_Latn/0016` with stray `U+3000` in Croatian text). **`prose` is right**.
 
 ### Repository-corpus values (n = 1,769) and battery (n = 409)
 
