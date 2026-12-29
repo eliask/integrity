@@ -88,6 +88,7 @@
 {"field": "display_name_latin", "case": "empty", "input": "", "outcome": "refuse", "violations": ["limit:min"]},
 {"field": "display_name_latin", "case": "blank", "input": "   ", "outcome": "refuse", "violations": ["limit:min"]},
 {"field": "display_name_latin", "case": "over_limit", "input": {"repeat": "a", "times": 65}, "outcome": "refuse", "violations": ["limit:max"]},
+{"field": "display_name_latin", "case": "yoruba", "input": "Ad\u00e9b\u00e1y\u1ecd\u0300 Ad\u00e9w\u00e1l\u00e9", "outcome": "pass", "text": "Ad\u00e9b\u00e1y\u1ecd\u0300 Ad\u00e9w\u00e1l\u00e9"},
 {"field": "legal_name", "case": "finnish", "input": "M\u00e4kel\u00e4 \u00c4\u00e4nekoskelta", "outcome": "pass", "text": "M\u00e4kel\u00e4 \u00c4\u00e4nekoskelta"},
 {"field": "legal_name", "case": "french_nnbsp", "input": "Prix\u202f: 10\u202f\u20ac", "outcome": "refuse", "violations": ["space-variants@1 1:5 4-7", "space-variants@1 1:10 11-14"]},
 {"field": "legal_name", "case": "chinese", "input": "\u5f20\u4f1f \u4f60\u597d", "outcome": "pass", "text": "\u5f20\u4f1f \u4f60\u597d"},
