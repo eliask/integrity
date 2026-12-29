@@ -288,8 +288,9 @@ test("U+FFFC is an object placeholder warning", () => {
 test("ordinary typography and Persian non-joiners are described without a warning", () => {
   const typography = check("Area: 12 m², water is H₂O, and ℝ is the reals");
   assert.equal(typography.view.loud, false);
-  assert.deepEqual(reasons(typography.view), [["review:typography", 3]]);
-  assert.deepEqual(typography.view.items[0].samples.map((s) => s.drawn).sort(), ["²", "₂", "ℝ"].sort());
+  // m² and H₂O are ordinary measurement and chemistry spellings, so only ℝ is described.
+  assert.deepEqual(reasons(typography.view), [["review:typography", 1]]);
+  assert.deepEqual(typography.view.items[0].samples.map((s) => s.drawn), ["ℝ"]);
   const persian = check("می ‌روم");
   assert.equal(persian.view.loud, false);
   assert.deepEqual(reasons(persian.view), [["review:boundary-non-joiner", 1]]);
@@ -413,7 +414,7 @@ test("the paste box keeps the line endings of what was pasted", async () => {
 });
 
 test("each item says what it means, and a warning what to do, in the engine catalogue's words", () => {
-  const { view } = check("pay‮lad.exe and m²");
+  const { view } = check("pay‮lad.exe and ℝ");
   const override = view.items.find((item) => item.reason === "review:direction-override");
   const words = tp.explain("review:direction-override");
   assert.deepEqual([override.explanation, override.nextStep], [words.explanation, words.nextStep]);
