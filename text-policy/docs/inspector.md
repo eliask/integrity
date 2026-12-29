@@ -158,7 +158,7 @@ text-inspect clean --policy prose --replace U+2028=LF -o clean.txt draft.txt
 | `--remove SELECTOR` | Deletes what the selector matches |
 | `--replace SELECTOR=WITH` | Writes `WITH`, which is `LF`, `SPACE` or `U+XXXX` scalars, in place of each match |
 | `--collapse-spaces` | Turns each run of two or more spaces into one |
-| `--fold-width` | Turns fullwidth and halfwidth forms into their usual forms, then normalizes to NFC; IDEOGRAPHIC SPACE stays |
+| `--fold-width` | Turns fullwidth, halfwidth, vertical and small forms into their usual forms, then normalizes to NFC; IDEOGRAPHIC SPACE stays |
 | `--nfkc` | Applies NFKC: ligatures become letters, but superscripts also become digits and NO-BREAK SPACE a space |
 | `--ascii-punctuation` | Turns curly quotes into `'` and `"`, en dashes into `-`, em dashes into `--` and the ellipsis into `...` |
 

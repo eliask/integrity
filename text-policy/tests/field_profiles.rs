@@ -1101,6 +1101,7 @@ fn frozen_profiles_have_exact_ordered_rules() {
 
     let label_rules = PresetId::LABEL.expansion().to_vec();
     let expected_label = vec![
+        (RuleId::APOSTROPHE_VARIANTS, Repair),
         (RuleId::BIDI_CONTROLS, Reject),
         (RuleId::BLANK_SUBSTITUTES, Reject),
         (RuleId::BLANK, Reject),

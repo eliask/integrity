@@ -116,6 +116,7 @@ FIELD_TABLE_ORDER = [
     "word-joiners",
     "space-variants",
     "hyphen-variants",
+    "apostrophe-variants",
     "latin-ligatures",
     "non-nfc",
     "repertoire",

@@ -7,7 +7,7 @@ An edition ID names one immutable set of Unicode, Emoji and CLDR data and algori
 - **`u18.0r1`**
   - **Manifest digest.** `89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de`
   - **Required capabilities.** Core property, segmentation, script and normalization tables in every build; emoji, scalar-name and anatomy tables in builds that enable `emoji-data`, `scalar-names` and `anatomy`
-  - **Definitions available.** Every rule, pack and preset of the first release's catalogue: 33 rules, 5 packs, 3 presets
+  - **Definitions available.** Every rule, pack and preset of the first release's catalogue: 34 rules, 5 packs, 3 presets
   - **Introduced.** First release
   - **Status.** Supported, newest
   - **Earliest removal.** Three years after its successor ships

@@ -810,12 +810,13 @@ pub(crate) fn transform_history(
 }
 
 /// `{"bom":null,"code_page_choices":[...],"in_line":[...],"manual":[...],"names":[...],
-/// "operations":[...],"recipe":"...","spelled":[...],"trial":"accepted"}`: what a refusal
-/// suggests. `operations` are the ones it adds, each with its recipe `step`; `in_line` gives each
-/// control replaced with a space because it stands inside a line, with its `first` place in UTF-8
-/// bytes of the text the operations run over and the character it often stands for as `example`;
-/// `names` names every scalar the operations select. `trial` is `nothing`, `accepted`, `refused`,
-/// `not-tried` or `unchecked`.
+/// "operations":[...],"recipe":"...","repairs":[...],"spelled":[...],"trial":"accepted"}`: what
+/// a refusal suggests. `repairs` are the exact IDs of the rules the cleaning repairs that the
+/// policy refuses. `operations` are the ones it adds, each with its recipe `step`; `in_line`
+/// gives each control replaced with a space because it stands inside a line, with its `first`
+/// place in UTF-8 bytes of the text the operations run over and the character it often stands
+/// for as `example`; `names` names every scalar the operations select. `trial` is `nothing`,
+/// `accepted`, `refused`, `not-tried` or `unchecked`.
 pub(crate) fn suggestion(
     out: &mut (impl Write + ?Sized),
     style: Style,
@@ -941,7 +942,14 @@ pub(crate) fn suggestion(
         Some(recipe) => text(out, style, &recipe.to_string())?,
         None => out.write_str("null")?,
     }
-    out.write_str(",\"spelled\":[")?;
+    out.write_str(",\"repairs\":[")?;
+    for (i, rule) in suggestion.repairs().iter().enumerate() {
+        if i > 0 {
+            out.write_char(',')?;
+        }
+        write!(out, "\"{}\"", rule.as_str())?;
+    }
+    out.write_str("],\"spelled\":[")?;
     for (i, c) in suggestion.spelled().iter().enumerate() {
         if i > 0 {
             out.write_char(',')?;

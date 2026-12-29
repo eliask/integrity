@@ -1325,6 +1325,53 @@ expect_span = [2, 5]
 note = "Flags U+2010 when set to Refuse."
 
 [[rules]]
+id = "apostrophe-variants@1"
+title = "Accents typed as apostrophes"
+summary = "An acute accent typed between two letters for an apostrophe, as in don\u00B4t; it reads as an apostrophe but compares and searches as different text."
+next_step = "Replace the accent with an apostrophe (\u2019 or ')."
+noun = "an accent typed as an apostrophe"
+found = "contains an accent typed as an apostrophe"
+description = "U+00B4 ACUTE ACCENT, or U+1FFD GREEK OXIA (its NFC), where the next scalar is a letter (L*) and so is the nearest earlier scalar that is not a combining mark (M*); anywhere else the accent is itself and does not match"
+location = "Each matched scalar"
+witness = 'don\u{00B4}t'
+witness_span = [3, 5]
+repair_effect = "replaces each with U+2019 RIGHT SINGLE QUOTATION MARK"
+docs_data = "Fixed scalar set; Unicode 18.0.0 General_Category"
+doc_target = "text-policy/docs/policies.md#copy-paste-repairs-and-spacing"
+
+[[rules.examples]]
+id = "apostrophe-variants-repair-pass"
+label = "Positive (repair): an accent between two letters becomes an apostrophe"
+kind = "positive"
+action = "repair"
+text = "don\u00B4t l\u00B4homme"
+expect_verdict = "pass"
+expect_accepted = "don\u2019t l\u2019homme"
+note = "Both accents stand between letters."
+
+[[rules.examples]]
+id = "apostrophe-variants-accent-pass"
+label = "Positive (repair): an accent that is not between letters stays"
+kind = "positive"
+action = "repair"
+text = "\u00B4a a \u00B4 \u00B4"
+expect_verdict = "pass"
+expect_accepted = "\u00B4a a \u00B4 \u00B4"
+note = "At a word start, after a space or alone it is the accent itself."
+
+[[rules.examples]]
+id = "apostrophe-variants-reject-refuse"
+label = "Negative (when refusing): an accent typed as an apostrophe refused"
+kind = "negative"
+action = "reject"
+text = "it\u00B4s"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "apostrophe-variants@1"
+expect_span = [2, 4]
+note = "Flags U+00B4 between letters when set to Refuse."
+
+[[rules]]
 id = "nonstandard-separators@1"
 title = "Nonstandard separators"
 summary = "Unusual separators, such as the Unicode line and paragraph separators or a wide ideographic space between non-CJK words, which programs show inconsistently and which can carry hidden data."

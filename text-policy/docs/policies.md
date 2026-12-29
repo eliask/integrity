@@ -41,6 +41,10 @@ A preset refuses or repairs only what its rules name. Ordinary typography that l
   - **Presets.** `prose`: Passes. `label`: Passes. `source`: Passes.
   - **Review.** Nothing.
   - **To change it.** No rule or pack refuses them: every pack shares them; check in the application.
+- **An acute accent (U+00B4) typed for an apostrophe**: `don\u{00B4}t`
+  - **Presets.** `prose`: Passes. `label`: Repairs to `don\u{2019}t` (`apostrophe-variants`). `source`: Passes.
+  - **Review.** Notes: compatibility character.
+  - **To change it.** `apostrophe-variants=repair`; a writing-system pack refuses the accent, and the refusal suggests the repair.
 - **En and em dashes**: `1\u{2013}2 \u{2014} a`
   - **Presets.** `prose`: Passes. `label`: Passes. `source`: Passes.
   - **Review.** Nothing.
@@ -61,6 +65,10 @@ A preset refuses or repairs only what its rules name. Ordinary typography that l
   - **Presets.** `prose`: Passes. `label`: Passes. `source`: Passes.
   - **Review.** Nothing.
   - **To change it.** `width-forms=reject`, for identifier-like fields.
+- **Vertical presentation forms of punctuation, such as U+FE35 for (**: `\u{FE35}\u{5C71}\u{FE36}`
+  - **Presets.** `prose`: Passes. `label`: Passes. `source`: Passes.
+  - **Review.** Notes: compatibility character.
+  - **To change it.** A writing-system pack refuses them, and the refusal suggests `text-inspect clean --fold-width`, which turns them into ordinary punctuation.
 - **A superscript two or three ending a unit symbol, as in square metres**: `m\u{00B2}`
   - **Presets.** `prose`: Passes. `label`: Passes. `source`: Passes.
   - **Review.** Nothing.
@@ -255,6 +263,7 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 - **`word-joiners`** (Repairs, labels only; refuses, source text only): Invisible marks between two characters that ask a renderer never to break the line there, such as between a word and a plus sign, or on both sides of a thin space. Repair removes them.
 - **`space-variants`** (Repairs, labels only): Spaces that differ in width or prevent a line break, and can give text another spelling for comparison, including a wide ideographic space with no Chinese, Japanese or Korean text beside it, which Japanese input methods type. Repair replaces each with an ordinary space.
 - **`hyphen-variants`** (Repairs, labels only): Typographic hyphens, including the nonbreaking hyphen that keeps parts of a name or number on one line. Repair replaces each with an ordinary hyphen (-).
+- **`apostrophe-variants`** (Repairs, labels only): An acute accent typed between two letters for an apostrophe, as in don´t; it reads as an apostrophe but compares and searches as different text. Repair replaces each with U+2019 RIGHT SINGLE QUOTATION MARK.
 - **`latin-ligatures`** (Repairs, labels only): Latin ligatures such as fl written as one character, which read the same as their letters but compare and search as different text; copying from a PDF often brings them. Repair writes each as its letters, as NFKD does.
 - **`non-nfc`** (Repairs, prose and labels only): Characters spelled other than in Unicode's standard form (NFC), which look the same but compare as different text. Usually NFC writes a letter and its accent as one character; for some, such as Hindi letters with a nukta, it writes them as two, so the text can grow. Repair rewrites each in Unicode's standard form (NFC).
 - **`repertoire`** (Refuses): Characters outside the packs you chose, such as symbols, emoji and other writing systems.
@@ -425,7 +434,7 @@ The rule does not catch a Thai, Lao, Khmer or Myanmar lookalike at the very star
 
 Choose one action per rule: reject, repair or permit. A rule without an action permits. The repertoire is unrestricted unless you select packs. `build` returns a `BuildError` for an empty pack list, a repair requested for a rule without one, an out-of-range or inverted limit, and a rule or pack whose Cargo feature the build leaves out. [Length limits](#length-limits)
 
-After bounding the input, the profile runs selected repairs in order from `cr` through `soft-hyphens`, `direction-marks`, `paste-debris`, `word-joiners`, `space-variants`, `hyphen-variants`, `line-end-whitespace`, `outer-whitespace` and `latin-ligatures`. This handles line endings and paste characters before line-end and outer trimming. The candidate guard then evaluates every rejected rule and the selected repertoire on that post-repair candidate before NFC; raw pre-repair input has no separate rule guard. In particular, `controls-except-lf` checks the post-repair candidate (so `label` `outer-whitespace` trims edge TAB before `controls-except-lf` runs, while interior TAB is refused). `blank` evaluates the repaired candidate. Trimming three spaces produces an empty string, which does not match `blank`. For a required label, set a final minimum of one grapheme. Keep `blank` to refuse non-empty blank-looking values that meet the minimum. The output after NFC must pass every rule. [Pipeline and result](design.md)
+After bounding the input, the profile runs selected repairs in order from `cr` through `soft-hyphens`, `direction-marks`, `paste-debris`, `word-joiners`, `space-variants`, `hyphen-variants`, `line-end-whitespace`, `outer-whitespace`, `latin-ligatures` and `apostrophe-variants`. This handles line endings and paste characters before line-end and outer trimming. The candidate guard then evaluates every rejected rule and the selected repertoire on that post-repair candidate before NFC; raw pre-repair input has no separate rule guard. In particular, `controls-except-lf` checks the post-repair candidate (so `label` `outer-whitespace` trims edge TAB before `controls-except-lf` runs, while interior TAB is refused). `blank` evaluates the repaired candidate. Trimming three spaces produces an empty string, which does not match `blank`. For a required label, set a final minimum of one grapheme. Keep `blank` to refuse non-empty blank-looking values that meet the minimum. The output after NFC must pass every rule. [Pipeline and result](design.md)
 
 At the check that fails, every match of every rejected rule is a violation, so overlapping rules each report their own matches at the same place: a right-to-left override counts once under `bidi-controls` and once under `invisibles`. [Refusals](../spec/core-1.md#refusals)
 
@@ -504,6 +513,10 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
   - **Location.** Each matched scalar. For example, `"a\u{2010}b"` at `[1,4)`.
   - **Repair.** Replaces each with an ordinary hyphen (-)
   - **Data.** Fixed scalar set
+- **`apostrophe-variants`**: U+00B4 ACUTE ACCENT, or U+1FFD GREEK OXIA (its NFC), where the next scalar is a letter (L*) and so is the nearest earlier scalar that is not a combining mark (M*); anywhere else the accent is itself and does not match
+  - **Location.** Each matched scalar. For example, `"don\u{00B4}t"` at `[3,5)`.
+  - **Repair.** Replaces each with U+2019 RIGHT SINGLE QUOTATION MARK
+  - **Data.** Fixed scalar set; Unicode 18.0.0 General_Category
 - **`nonstandard-separators`**: U+2028/U+2029, Ogham U+1680 outside Ogham letter context, and ideographic space U+3000 outside contiguous runs adjacent to CJK letters, listed punctuation, U+3007, or fullwidth ASCII forms (U+FF01..=U+FF5E)
   - **Location.** Each matched scalar, each U+3000 of a run on its own. For example, `"a\u{2028}b"` at `[1,4)`.
   - **Data.** Unicode 18.0.0
@@ -598,6 +611,8 @@ U+00AD SOFT HYPHEN marks a possible hyphenated break inside a word. It normally 
 
 `space-variants` folds each U+00A0, U+2000–U+200A, U+202F and U+205F to U+0020 SPACE. `hyphen-variants` folds each U+2010 HYPHEN and U+2011 NON-BREAKING HYPHEN to `-`. Select them where the field can give up spacing widths and line-breaking behavior, as `label` does. U+00A0 NO-BREAK SPACE and U+2011 NON-BREAKING HYPHEN prevent a line break where they stand: in Chromium, folding them let the quantity `10\u{00A0}000` split across lines at 6 of 16 column widths and the name `Jean\u{2011}Pierre` at 11. Unicode gives U+202F NARROW NO-BREAK SPACE the same no-break line-breaking class (GL); it was not measured. U+3000 IDEOGRAPHIC SPACE keeps its full width beside Chinese, Japanese or Korean text, as between a family and a given name. Elsewhere, where `nonstandard-separators` matches it, `space-variants` folds it too: a Japanese input method types it between Latin words, as in `John\u{3000}Smith`, which `label` accepts as `John Smith`. `prose` does not repair the rule, so `nonstandard-separators` refuses that space there. [Unicode 18.0.0 line-break classes](../../bounded-unicode/tools/ucd-18.0.0/LineBreak.txt)
 
+`apostrophe-variants` replaces U+00B4 ACUTE ACCENT with U+2019 RIGHT SINGLE QUOTATION MARK where it stands between two letters, as in `don\u{00B4}t` or `l\u{00B4}homme`: the accent key of Spanish, German and French keyboards types it there for an apostrophe. The letter before it is the nearest character that is not a combining mark, so `e\u{0301}\u{00B4}s` matches as `\u{00E9}\u{00B4}s` does, and the character after it must be a letter itself. U+1FFD GREEK OXIA counts as U+00B4, which NFC makes it. Elsewhere the accent stands for itself, as in linguistics and keyboard documentation, and the rule leaves it: at a word start, after a space, alone or before a combining mark. In the dev and devtest sentences of FLORES-200 it is the apostrophe of Aymara (409 of 410 accents stand between letters), Kirundi (170 of 172), Chokwe (24 of 26), Guarani, Quechua and Papiamento; in Yoruba, where it is mistyped for a tone mark after a vowel, 1 of 18 stands between letters. `label` repairs it, as it repairs the space and hyphen variants. `prose` does not: it keeps what the writer typed when nothing refuses it, as it keeps U+2010 and ligatures, and the accent passes every preset with any writing system. A writing-system pack refuses U+00B4 wherever it stands, so with `prose:latin-text` the refusal suggests `--repair apostrophe-variants`. The backtick and U+02BC MODIFIER LETTER APOSTROPHE, a letter in Ukrainian and Hawaiian, are outside the rule. [Field notes: a typed accent is not a tone mark](../../docs/field-notes.md#a-typed-accent-is-not-a-tone-mark)
+
 Horizontal whitespace is Unicode `White_Space` excluding LF, VT, FF, CR, U+0085, U+2028 and U+2029. It includes tabs and U+3000 IDEOGRAPHIC SPACE. [Unicode 18.0.0 `White_Space`](../../bounded-unicode/tools/ucd-18.0.0/PropList.txt)
 
 `line-end-whitespace` matches each run of horizontal spaces (U+0009 CHARACTER TABULATION and `General_Category=Zs` except U+1680 OGHAM SPACE MARK) immediately before a hard line break or at the end of the field; controls and separators (U+000B, U+000C, U+0085, U+1680, U+2028 and U+2029) stay for their own rules. Repair suits renderers that show each line break as a break and discard the whitespace before it, such as plain text. It preserves leading indentation such as Japanese U+3000 paragraph indents. Normal HTML flow renders a line break as a space and keeps U+3000 and U+00A0, so there repair narrows a visible gap. In CommonMark bodies, permit `line-end-whitespace`. Two or more spaces before a line ending can make a hard line break. Let the parser decide whether they do. Refusing trailing spaces also refuses valid posts whose single trailing space has no effect on the rendered paragraph. [CommonMark 0.31.2 hard line breaks](https://spec.commonmark.org/0.31.2/#hard-line-breaks) · [Markdown results](../../destinations/README.md#markdown-posts-and-plain-text)
@@ -676,6 +691,8 @@ Use `cr` with `controls-except-tab-lf` to require LF line endings. Repairing `cr
 `width-forms` matches the scalars whose compatibility decomposition Unicode tags `<wide>` or `<narrow>`: the fullwidth forms of ASCII, the halfwidth katakana and Hangul, and the fullwidth and halfwidth symbols, 225 scalars in Unicode 18. U+3000 IDEOGRAPHIC SPACE is `<wide>` too, but every Japanese name field uses it between family and given name, and `nonstandard-separators` already refuses it between non-CJK words, so this rule leaves it out.
 
 The rule is reject-only and no preset selects it: fullwidth digits, Latin letters, punctuation and halfwidth katakana are everyday Japanese and Chinese writing. Reject it in identifier-like fields, where `ＳＯＮＹ` and `SONY` must not be two names; to compare names, derive an NFKC key instead. Folding the forms is a separate, explicit transformation with a preview, never a silent repair. [Unicode compatibility decompositions](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
+
+The vertical and small presentation forms of punctuation, such as U+FE35 PRESENTATION FORM FOR VERTICAL LEFT PARENTHESIS and U+FE50 SMALL COMMA, each have one `<vertical>` or `<small>` mapping to ordinary punctuation. No rule matches them and no pack admits them, so a field with a writing-system pack refuses them, and the refusal suggests `text-inspect clean --fold-width`, which turns them into that punctuation. `east-asian-text` does not repair them: a pack chooses characters and carries no rule actions, so a pack that repaired would be a new kind of setting, and a repairing rule of its own would change what an unrestricted `label` accepts today, which nobody has asked for. [Clean text before admission](cleaning.md#operations)
 
 ## Latin ligatures
 

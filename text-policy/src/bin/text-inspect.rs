@@ -5303,18 +5303,29 @@ fn suggest(
         return None;
     }
     let edition = policy.edition();
-    let runs = suggestion.recipe().is_some() || suggestion.ingress().is_some();
-    let check_only = suggestion.recipe().is_none() && prior.is_none();
-    let command = runs.then(|| {
-        let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec()];
-        if !check_only {
-            words.push(b"clean".to_vec());
-        }
-        // The policy options as given, with --bom changed when the suggestion reads the
-        // signature.
+    let repairs = suggestion.repairs();
+    let runs =
+        suggestion.recipe().is_some() || suggestion.ingress().is_some() || !repairs.is_empty();
+    let check_only = suggestion.recipe().is_none() && prior.is_none() && repairs.is_empty();
+    // The policy options as given, with --bom changed when the suggestion reads the signature
+    // and each rule the suggestion repairs set to repair.
+    let policy_words = || {
+        let mut words: Vec<Vec<u8>> = Vec::new();
         let mut given = args.policy_args.iter();
         while let Some(arg) = given.next() {
-            if suggestion.ingress().is_some() && arg == "--bom" {
+            let replaced = if arg == "--bom" {
+                suggestion.ingress().is_some()
+            } else if arg == "--reject" || arg == "--repair" || arg == "--permit" {
+                given.clone().next().is_some_and(|value| {
+                    value
+                        .to_str()
+                        .and_then(RuleId::resolve)
+                        .is_some_and(|rule| repairs.contains(&rule))
+                })
+            } else {
+                false
+            };
+            if replaced {
                 given.next();
                 continue;
             }
@@ -5323,6 +5334,17 @@ fn suggest(
         if suggestion.ingress() == Some(BomMode::StripEncodedSignature) {
             words.extend([b"--bom".to_vec(), b"strip".to_vec()]);
         }
+        for rule in repairs {
+            words.extend([b"--repair".to_vec(), rule.family().as_bytes().to_vec()]);
+        }
+        words
+    };
+    let command = runs.then(|| {
+        let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec()];
+        if !check_only {
+            words.push(b"clean".to_vec());
+        }
+        words.extend(policy_words());
         // The input options, so the command reads the input as the check did.
         words.extend(args.input_words());
         if prior.is_some() {
@@ -5372,17 +5394,7 @@ fn suggest(
         .map(|choice| {
             let command = (!choice.mappings().is_empty()).then(|| {
                 let mut words: Vec<Vec<u8>> = vec![b"text-inspect".to_vec(), b"clean".to_vec()];
-                let mut given = args.policy_args.iter();
-                while let Some(arg) = given.next() {
-                    if suggestion.ingress().is_some() && arg == "--bom" {
-                        given.next();
-                        continue;
-                    }
-                    words.push(arg.as_encoded_bytes().to_vec());
-                }
-                if suggestion.ingress() == Some(BomMode::StripEncodedSignature) {
-                    words.extend([b"--bom".to_vec(), b"strip".to_vec()]);
-                }
+                words.extend(policy_words());
                 words.extend(args.input_words());
                 if prior.is_some() {
                     for label in &args.transform_labels {
@@ -5424,6 +5436,7 @@ fn suggest(
         check_only,
         in_line,
         spelled: suggestion.spelled().to_vec(),
+        repairs: repairs.to_vec(),
         manual: suggestion.manual().to_vec(),
         code_page_choices,
         remains: match suggestion.trial() {

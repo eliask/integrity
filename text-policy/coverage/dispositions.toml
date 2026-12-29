@@ -405,6 +405,14 @@ relation = "exact"
 note = "U+FB00 through U+FB06, the Latin ligatures of the Alphabetic Presentation Forms block."
 
 [[disposition]]
+predicate = "rule/apostrophe-variants@1"
+kind = "rule"
+definition = "apostrophe-variants@1"
+relation = "conditional"
+mechanism = "letter-neighbours"
+note = "U+00B4, or U+1FFD, between two letters; alone it has no letters beside it and matches nothing."
+
+[[disposition]]
 predicate = "rule/word-joiners@1"
 kind = "rule"
 definition = "word-joiners@1"
@@ -526,6 +534,13 @@ status = "matches only"
 facts = ["rule/emoji@1", "exempt/invisibles@1/emoji-sequence"]
 tests = ["invisibles_respect_complete_emoji_and_joining_context"]
 note = "Registered sequences are matched, not yet enumerated as a registry."
+
+[[mechanism]]
+id = "letter-neighbours"
+status = "exercised"
+facts = ["rule/apostrophe-variants@1"]
+tests = ["apostrophe_variants_repairs_an_accent_only_between_two_letters"]
+note = "The nearest scalar before the accent that is not a combining mark, and the scalar directly after it, are letters."
 
 [[mechanism]]
 id = "nfc-segments"

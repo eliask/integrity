@@ -114,8 +114,10 @@ pub enum Operation {
     /// delete there, so no repair leaves two spaces behind. It runs after every other operation
     /// of its recipe, so the result does not depend on where the recipe lists it.
     CollapseSpaces,
-    /// Apply only the Unicode `<wide>` and `<narrow>` decomposition mappings, then NFC. U+3000
-    /// IDEOGRAPHIC SPACE stays, as `width-forms` lets it.
+    /// Apply only the Unicode `<wide>` and `<narrow>` decomposition mappings and the `<vertical>`
+    /// and `<small>` ones of punctuation and symbols (U+FE10..=U+FE19, U+FE30..=U+FE48,
+    /// U+FE50..=U+FE6B), each to one scalar, then NFC. U+3000 IDEOGRAPHIC SPACE stays, as
+    /// `width-forms` lets it.
     FoldWidth,
     /// Apply NFKC: every compatibility mapping, then NFC. It folds ligatures, but also turns
     /// superscripts into plain digits, NO-BREAK SPACE into a space, `™` into `TM` and more.

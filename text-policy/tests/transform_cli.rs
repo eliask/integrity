@@ -387,6 +387,121 @@ fn a_refusal_suggests_a_clean_command_that_runs() {
     );
 }
 
+/// The two meaning-preserving repairs as a reader meets them: `label` writes an acute accent
+/// between letters as an apostrophe, a pack's refusal of one suggests the repair, and a pack's
+/// refusal of vertical parentheses suggests `--fold-width`, whose preview gives `(` and `)`. The
+/// review notes each as a compatibility character and warns about neither.
+#[test]
+fn accents_and_vertical_forms_are_repaired_or_suggested_with_a_command_that_runs() {
+    let repaired = pipe(&["--policy", "label", "-"], "don\u{00B4}t".as_bytes());
+    assert_eq!(repaired.status.code(), Some(0), "{}", shown(&repaired));
+    assert!(
+        text(&repaired).contains(
+            "<stdin>:1:4: change[apostrophe-variants]: replaced U+00B4 ACUTE ACCENT with U+2019 \
+             RIGHT SINGLE QUOTATION MARK"
+        ),
+        "{}",
+        shown(&repaired)
+    );
+    let written = pipe(
+        &["--policy", "label", "--write", "-"],
+        "it\u{00B4}s".as_bytes(),
+    );
+    assert_eq!(
+        written.stdout,
+        "it\u{2019}s".as_bytes(),
+        "{}",
+        shown(&written)
+    );
+    // Not between two letters, the accent is itself: label leaves it.
+    for input in ["\u{00B4}a", "a \u{00B4}", "\u{00B4}"] {
+        let left = pipe(&["--policy", "label", "--write", "-"], input.as_bytes());
+        assert_eq!(left.stdout, input.as_bytes(), "{}", shown(&left));
+    }
+
+    let refused = pipe(
+        &["--policy-string", "prose:latin-text", "-"],
+        "don\u{00B4}t".as_bytes(),
+    );
+    assert_eq!(refused.status.code(), Some(1), "{}", shown(&refused));
+    let hint = "  to preview a cleaning, give the same text on standard input to: text-inspect clean \
+                --policy-string prose:latin-text --repair apostrophe-variants -";
+    assert!(text(&refused).contains(hint), "{}", shown(&refused));
+    let preview = pipe(
+        &[
+            "clean",
+            "--policy-string",
+            "prose:latin-text",
+            "--repair",
+            "apostrophe-variants",
+            "-",
+        ],
+        "don\u{00B4}t".as_bytes(),
+    );
+    assert_eq!(preview.status.code(), Some(0), "{}", shown(&preview));
+    assert!(text(&preview).contains("accepted after cleaning: 1 change"));
+    // An accent at a word start has no repair to suggest.
+    let alone = pipe(
+        &["--policy-string", "prose:latin-text", "-"],
+        "\u{00B4}a".as_bytes(),
+    );
+    assert!(
+        !text(&alone).contains("to preview a cleaning"),
+        "{}",
+        shown(&alone)
+    );
+
+    let vertical = "\u{FE35}\u{5C71}\u{7530}\u{FE36}";
+    let refused = pipe(
+        &["--policy-string", "prose:east-asian-text", "-"],
+        vertical.as_bytes(),
+    );
+    assert_eq!(refused.status.code(), Some(1), "{}", shown(&refused));
+    let hint = "  to preview a cleaning, give the same text on standard input to: text-inspect clean \
+                --policy-string prose:east-asian-text --fold-width -";
+    assert!(text(&refused).contains(hint), "{}", shown(&refused));
+    let written = pipe(
+        &[
+            "clean",
+            "--policy-string",
+            "prose:east-asian-text",
+            "--fold-width",
+            "--write",
+            "-",
+        ],
+        vertical.as_bytes(),
+    );
+    assert_eq!(written.status.code(), Some(0), "{}", shown(&written));
+    assert_eq!(
+        written.stdout,
+        "(\u{5C71}\u{7530})".as_bytes(),
+        "{}",
+        shown(&written)
+    );
+
+    for (input, first) in [
+        ("don\u{00B4}t", "U+00B4 ACUTE ACCENT at 1:4"),
+        (
+            vertical,
+            "U+FE35 PRESENTATION FORM FOR VERTICAL LEFT PARENTHESIS at 1:1",
+        ),
+    ] {
+        let review = pipe(&["-"], input.as_bytes());
+        assert_eq!(review.status.code(), Some(0), "{}", shown(&review));
+        assert!(
+            text(&review).contains("no inspection warnings"),
+            "{}",
+            shown(&review)
+        );
+        assert!(
+            text(&review).contains("Typography: Compatibility character ("),
+            "{}",
+            shown(&review)
+        );
+        assert!(text(&review).contains(first), "{}", shown(&review));
+    }
+}
+
 // Replacing a file needs its links and identity, which this platform shows.
 #[cfg(unix)]
 #[test]

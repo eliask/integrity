@@ -613,3 +613,17 @@ field/prose@1:latin-text@1 scalars=ecf60b6cb8b8 contexts=ca7aa07469b0 texts=61eb
 refusal/prose@1:latin-text@1 scalars=0feab5cf0c25 contexts=fec1be28040c texts=5c70175fda43 PACKS-CLDR: packs admit the shared symbols (U+2212, primes, superscripts, fractions, arrows, box drawing, currency signs) and their locales' CLDR 49 letters, spellings and punctuation
 field/source@1:latin-text@1 scalars=2425ad9680b7 contexts=a55166b5c5e7 texts=29ebc9b0af6b PACKS-CLDR: packs admit the shared symbols (U+2212, primes, superscripts, fractions, arrows, box drawing, currency signs) and their locales' CLDR 49 letters, spellings and punctuation
 refusal/source@1:latin-text@1 scalars=2cd736c2ff82 contexts=f4ca46527d15 texts=6c593b967fd4 PACKS-CLDR: packs admit the shared symbols (U+2212, primes, superscripts, fractions, arrows, box drawing, currency signs) and their locales' CLDR 49 letters, spellings and punctuation
+rule/apostrophe-variants@1 scalars=e3b0c44298fc contexts=19be78009fa2 texts=e5f4c3b1152b spellings=e3b0c44298fc REPAIRS: new rule, U+00B4 or U+1FFD between two letters; alone it matches nothing
+repertoire/arabic-script@1 texts=ede5b70f6b0a REPAIRS: the three apostrophe-variants catalogue examples join the probe texts
+repertoire/cyrillic-text@1 texts=acc82985caea REPAIRS: the three apostrophe-variants catalogue examples join the probe texts
+repertoire/east-asian-text@1 texts=58662e6c4c74 REPAIRS: the three apostrophe-variants catalogue examples join the probe texts
+repertoire/greek-text@1 texts=e542b05eb5ae REPAIRS: the three apostrophe-variants catalogue examples join the probe texts
+repertoire/latin-text@1 texts=5f35ef2b4079 REPAIRS: the three apostrophe-variants catalogue examples join the probe texts
+review texts=225c3fd02589 REPAIRS: the three apostrophe-variants catalogue examples join the probe texts, each U+00B4 a compatibility note
+field/label@1:any contexts=a26a8f3550a7 texts=92eacb04fe71 REPAIRS: label repairs U+00B4 and U+1FFD between two letters to U+2019
+field/label@1:latin-text@1 contexts=7d1efad911a6 texts=8478a01a80bf REPAIRS: label repairs U+00B4 and U+1FFD between two letters to U+2019, which latin-text admits
+refusal/label@1:latin-text@1 contexts=b7b0bd7f7015 texts=8c77436cdb64 REPAIRS: an accent between two letters is repaired before the repertoire guard, so latin-text no longer refuses it there
+field/prose@1:latin-text@1 texts=0b0c0ff85e89 REPAIRS: the three apostrophe-variants catalogue examples join the probe texts; latin-text refuses their accents
+refusal/prose@1:latin-text@1 texts=6cfb98342a57 REPAIRS: the three apostrophe-variants catalogue examples join the probe texts; latin-text refuses their accents
+field/source@1:latin-text@1 texts=d41fe40eedbf REPAIRS: the three apostrophe-variants catalogue examples join the probe texts; latin-text refuses their accents
+refusal/source@1:latin-text@1 texts=bf3cdd625ca1 REPAIRS: the three apostrophe-variants catalogue examples join the probe texts; latin-text refuses their accents

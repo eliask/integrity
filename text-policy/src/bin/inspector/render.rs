@@ -2686,6 +2686,8 @@ pub(super) struct Hint {
     pub(super) in_line: Vec<(char, Option<usize>, usize, Option<char>)>,
     /// Each ligature the policy refuses, which the command spells as letters.
     pub(super) spelled: Vec<char>,
+    /// Each rule the command repairs that the policy refuses.
+    pub(super) repairs: Vec<RuleId>,
     /// The cases to judge by hand.
     pub(super) manual: Vec<Manual>,
     /// Per-code-page manual `--replace` choices for C1 control characters, with each runnable
@@ -4534,6 +4536,17 @@ fn hint_lines(
             "  the policy refuses {}, so the command spells it as letters",
             scalar_label(edition, *c)
         )?;
+    }
+    for &rule in &hint.repairs {
+        if rule == RuleId::APOSTROPHE_VARIANTS {
+            writeln!(
+                out,
+                "  an acute accent between two letters stands for an apostrophe, so the command \
+                 repairs it to U+2019 RIGHT SINGLE QUOTATION MARK with {}; elsewhere it stays an \
+                 accent",
+                rule.family()
+            )?;
+        }
     }
     match &hint.remains {
         Some(remains) if !remains.is_empty() => writeln!(
