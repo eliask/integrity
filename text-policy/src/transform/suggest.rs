@@ -1,7 +1,8 @@
 //! What a refusal suggests doing, decided once for every client. Experimental tier.
 //!
 //! [`suggest_cleaning`] reads a refusal and the text it refused and proposes a recipe of
-//! transforms, a different byte-order-mark reading, or the cases a person must judge. It checks
+//! transforms, a different byte-order-mark reading, a repair the policy can make itself, or the
+//! cases a person must judge. It checks
 //! each operation against every occurrence in the text, not only the violations the refusal
 //! kept, and tries the proposal with [`clean`] under the policy, so a client can say what the
 //! proposal would leave. A suggestion grants nothing: only admission of the cleaned text gives
@@ -28,6 +29,7 @@ pub struct Suggestion {
     recipe: Option<Recipe>,
     added: usize,
     ingress: Option<BomMode>,
+    repairs: Vec<RuleId>,
     manual: Vec<Manual>,
     code_page_choices: Vec<CodePageChoice>,
     in_line: Vec<InLine>,
@@ -205,6 +207,14 @@ impl Suggestion {
         self.ingress
     }
 
+    /// The rules the cleaning repairs that the policy refuses: `apostrophe-variants` when the
+    /// policy refuses U+00B4 ACUTE ACCENT and some U+00B4 in the text stands between two letters,
+    /// where it was typed for an apostrophe. Run the cleaning under the policy with these rules
+    /// set to [`Action::Repair`], as the trial did.
+    pub fn repairs(&self) -> &[RuleId] {
+        &self.repairs
+    }
+
     /// The cases a person must judge.
     pub fn manual(&self) -> &[Manual] {
         &self.manual
@@ -230,10 +240,13 @@ impl Suggestion {
         &self.trial
     }
 
-    /// Whether the suggestion says anything: a recipe, a byte-order-mark reading or a case to
-    /// judge.
+    /// Whether the suggestion says anything: a recipe, a byte-order-mark reading, a repair or a
+    /// case to judge.
     pub fn is_empty(&self) -> bool {
-        self.recipe.is_none() && self.ingress.is_none() && self.manual.is_empty()
+        self.recipe.is_none()
+            && self.ingress.is_none()
+            && self.repairs.is_empty()
+            && self.manual.is_empty()
     }
 }
 
@@ -263,11 +276,16 @@ struct Wanted {
     collapse: bool,
     fold: bool,
     nfkc: bool,
+    /// A refused U+00B4 ACUTE ACCENT, or U+1FFD, which NFC makes U+00B4, under a policy that
+    /// does not repair `apostrophe-variants`.
+    apostrophes: bool,
     signature: bool,
     shebang: bool,
     marks: bool,
     inner_signature: bool,
     unresolved: bool,
+    /// The policy's repertoire with no rules, built when a refusal first asks what it admits.
+    repertoire_only: Option<Policy>,
     /// Scalars the policy accepts somewhere in the text, which no selector may take, and the
     /// scalars checked for that so far.
     by_hand: Vec<char>,
@@ -291,6 +309,27 @@ impl Wanted {
                 && LIGATURES.iter().any(|&(ligature, _)| ligature == c)
             {
                 push(&mut self.ligatures, c);
+                continue;
+            }
+            // An accent the policy refuses, by a rule or the repertoire, may stand between two
+            // letters for an apostrophe, which `apostrophe-variants` repairs.
+            if let Some(c) = scalar
+                && crate::matchers::apostrophe_variants_trigger(c)
+                && policy.action(RuleId::APOSTROPHE_VARIANTS) != Action::Repair
+            {
+                self.apostrophes = true;
+                continue;
+            }
+            // A vertical, small, fullwidth or halfwidth form the repertoire refuses folds to an
+            // ordinary form the repertoire admits.
+            if let Reason::OutsideRepertoire {
+                kind: MatchKind::OutsideRepertoire { scalar },
+            } = violation.reason()
+                && super::compat::available(policy.edition())
+                && let Some(folded) = super::compat::width(*scalar)
+                && self.repertoire_admits(policy, folded)
+            {
+                self.fold = true;
                 continue;
             }
             // Under arabic-script, an Arabic Presentation Form is refused as a compatibility
@@ -451,8 +490,28 @@ impl Wanted {
     }
 }
 
-/// The scalars a scalar selector would take, in the order they were asked for.
 impl Wanted {
+    /// Whether `policy`'s repertoire admits `scalar` alone.
+    fn repertoire_admits(&mut self, policy: &Policy, scalar: char) -> bool {
+        if self.repertoire_only.is_none() {
+            self.repertoire_only = crate::PolicyBuilder::new(policy.edition())
+                .repertoire(policy.repertoire().clone())
+                .build()
+                .ok();
+        }
+        let mut buffer = [0; 4];
+        self.repertoire_only.as_ref().is_some_and(|only| {
+            matches!(
+                only.admit(
+                    &*scalar.encode_utf8(&mut buffer),
+                    &Options::for_max_input(4)
+                ),
+                Ok(Admission::Pass(_))
+            )
+        })
+    }
+
+    /// The scalars a scalar selector would take, in the order they were asked for.
     fn scalars(&self) -> Vec<char> {
         let mut scalars = self.controls.clone();
         scalars.extend(self.removed.iter().copied());
@@ -536,6 +595,24 @@ fn accepted_somewhere(
         .all(|&rule| count(Some(refused), rule).saturating_sub(count(after, rule)) < occurrences))
 }
 
+/// Whether `apostrophe-variants` matches in `text`: some U+00B4 or U+1FFD stands between two
+/// letters.
+fn has_apostrophe(edition: crate::Edition, text: &str) -> bool {
+    let mut before = None;
+    let mut pending = false;
+    for c in text.chars() {
+        if pending && crate::matchers::is_letter(edition, c) {
+            return true;
+        }
+        pending = crate::matchers::apostrophe_variants_trigger(c)
+            && crate::matchers::opens_apostrophe(edition, before);
+        if !edition.unicode().is_mark(c) {
+            before = Some(c);
+        }
+    }
+    false
+}
+
 fn push<T: PartialEq>(list: &mut Vec<T>, item: T) {
     if !list.contains(&item) {
         list.push(item);
@@ -601,6 +678,7 @@ pub fn suggest_cleaning<'a>(
         recipe: None,
         added: 0,
         ingress: None,
+        repairs: Vec::new(),
         manual: Vec::new(),
         code_page_choices: Vec::new(),
         in_line: Vec::new(),
@@ -636,12 +714,21 @@ pub fn suggest_cleaning<'a>(
     if wanted.shebang {
         suggestion.manual.push(Manual::SignatureBeforeShebang);
     }
-    let checking = if wanted.signature {
+    if wanted.signature {
         suggestion.ingress = Some(BomMode::StripEncodedSignature);
-        policy
-            .clone()
-            .into_builder()
-            .bom(BomMode::StripEncodedSignature)
+    }
+    if wanted.apostrophes && has_apostrophe(edition, text) {
+        suggestion.repairs.push(RuleId::APOSTROPHE_VARIANTS);
+    }
+    let checking = if suggestion.ingress.is_some() || !suggestion.repairs.is_empty() {
+        let mut builder = policy.clone().into_builder();
+        if let Some(bom) = suggestion.ingress {
+            builder = builder.bom(bom);
+        }
+        for &rule in &suggestion.repairs {
+            builder = builder.action(rule, Action::Repair);
+        }
+        builder
             .build()
             .map_err(|_| TransformError::Operation(OperationError::AllocationFailed))?
     } else {
@@ -656,9 +743,9 @@ pub fn suggest_cleaning<'a>(
         let Some((added, in_line)) = wanted.operations(text) else {
             break;
         };
-        // Nothing new to try: the last trial stands. An ingress change alone is tried once.
+        // Nothing new to try: the last trial stands. A policy change alone is tried once.
         if proposed.as_ref().is_some_and(|(known, _)| *known == added)
-            || (added.is_empty() && suggestion.ingress.is_none())
+            || (added.is_empty() && suggestion.ingress.is_none() && suggestion.repairs.is_empty())
         {
             break;
         }

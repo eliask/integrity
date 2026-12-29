@@ -848,18 +848,19 @@ const VALID_SUGGESTED_OPERATIONS = Object.freeze(["remove", "replace", "collapse
 
 /**
  * What the engine suggests doing about a refusal: the operations it adds, each with its recipe
- * step, the byte-order-mark reading, each control it replaces with a space because it stands
- * inside a line, the ligatures it spells out, the cases to judge by hand, the names of the
- * characters its operations select and what trying it gave.
+ * step, the byte-order-mark reading, the rules it repairs that the policy refuses, each control it
+ * replaces with a space because it stands inside a line, the ligatures it spells out, the cases
+ * to judge by hand, the names of the characters its operations select and what trying it gave.
  */
 function validateSuggestion(suggestion, label) {
   assertPlainObject(suggestion, label);
   if (suggestion.bom !== null) assertEnum(suggestion.bom, ["strip", "text"], "invalid-shape", `${label}.bom`);
   assertEnum(suggestion.trial, VALID_SUGGESTION_TRIALS, "invalid-shape", `${label}.trial`);
   if (suggestion.recipe !== null) assertNonEmptyString(suggestion.recipe, `${label}.recipe`);
-  for (const key of ["in_line", "manual", "names", "operations", "spelled"]) {
+  for (const key of ["in_line", "manual", "names", "operations", "repairs", "spelled"]) {
     if (!Array.isArray(suggestion[key])) throw new ProtocolError("invalid-shape", `${label}.${key} must be an array`);
   }
+  suggestion.repairs.forEach((rule, i) => assertNonEmptyString(rule, `${label}.repairs[${i}]`));
   for (const [i, manual] of suggestion.manual.entries()) {
     assertPlainObject(manual, `${label}.manual[${i}]`);
     assertEnum(manual.kind, VALID_MANUAL_KINDS, "invalid-shape", `${label}.manual[${i}].kind`);

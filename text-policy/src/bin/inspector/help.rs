@@ -211,9 +211,10 @@ TRANSFORM, run in the order given, each once over the text the previous one left
   --replace SELECTOR=WITH      write WITH (LF, SPACE or U+XXXX scalars joined by +, as
                                U+005D+U+0020) in place of each match
   --collapse-spaces            turn each run of two or more spaces into one
-  --fold-width                 fullwidth and halfwidth forms to their usual forms, then NFC,
-                               as U+FF21 to A and U+FF5E FULLWIDTH TILDE to ~; U+3000
-                               IDEOGRAPHIC SPACE stays
+  --fold-width                 fullwidth, halfwidth, vertical and small forms to their usual
+                               forms, then NFC, as U+FF21 to A, U+FF5E FULLWIDTH TILDE to ~
+                               and U+FE35 PRESENTATION FORM FOR VERTICAL LEFT PARENTHESIS to (;
+                               U+3000 IDEOGRAPHIC SPACE stays
   --nfkc                       every compatibility mapping, then NFC: ligatures to letters,
                                but also superscripts to digits, NO-BREAK SPACE to a space,
                                U+2026 to ..., U+2011 to U+2010 and a Hangul compatibility jamo
@@ -419,8 +420,8 @@ A policy changed by modifiers is labelled modified; JSON reports and --print-pol
 its pinned string.
 Repairs run in fixed core order: cr, soft-hyphens, direction-marks, paste-debris,
 word-joiners, space-variants, hyphen-variants, line-end-whitespace,
-outer-whitespace, latin-ligatures, non-nfc. Rejected rules guard the candidate before NFC
-and every selected rule must pass on the output.
+outer-whitespace, latin-ligatures, apostrophe-variants, non-nfc. Rejected rules guard the
+candidate before NFC and every selected rule must pass on the output.
 Outcomes (JSON \"outcome\" and exit status):
   clear          0  inspect found nothing that warns
   pass           0  accepted text, valid input, identical bytes, nothing to flag, or a

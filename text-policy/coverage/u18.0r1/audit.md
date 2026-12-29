@@ -96,6 +96,7 @@ Rules whose matches depend on neighbours, such as `repeated-spaces`, match nothi
 | `rule/word-joiners@1` | 0 | 0 |  |
 | `rule/source-controls@1` | 62 | 4 | Cc 62 |
 | `rule/replacement-characters@1` | 1 | 1 | So 1 |
+| `rule/apostrophe-variants@1` | 0 | 0 |  |
 | `repertoire/arabic-script@1` | 1,111,657 | 111 | Cn 801,723, Lo 153,241, Co 137,468, So 7,535 |
 | `repertoire/cyrillic-text@1` | 1,111,658 | 89 | Cn 801,723, Lo 153,396, Co 137,468, So 7,535 |
 | `repertoire/east-asian-text@1` | 1,076,973 | 3,094 | Cn 801,723, Co 137,468, Lo 118,666, So 7,533 |
@@ -180,6 +181,7 @@ A relation compares the predicate's population with the rule's population above.
 | `rule/object-replacements@1` | 1 | rule | `object-replacements@1` | exact | U+FFFC alone. |
 | `rule/blank-substitutes@1` | 4 | rule | `blank-substitutes@1` | conditional: [braille-blanks](#mechanisms) |  |
 | `rule/latin-ligatures@1` | 7 | rule | `latin-ligatures@1` | exact | U+FB00 through U+FB06, the Latin ligatures of the Alphabetic Presentation Forms block. |
+| `rule/apostrophe-variants@1` | 0 | rule | `apostrophe-variants@1` | conditional: [letter-neighbours](#mechanisms) | U+00B4, or U+1FFD, between two letters; alone it has no letters beside it and matches nothing. |
 | `rule/word-joiners@1` | 0 | rule | `word-joiners@1` | conditional: [invisible-contexts](#mechanisms) | U+2060 between two visible characters; alone it has no neighbours, so paste-debris@1 matches it. |
 | `rule/width-forms@1` | 225 | rule | `width-forms@1` | exact | The <wide> and <narrow> compatibility forms other than U+3000, which nonstandard-separators@1 judges in context. |
 <!-- END TABLE: coverage-dispositions -->
@@ -199,6 +201,7 @@ A mechanism is a context that decides a match. `exercised` means tests cover it 
 | tag-runs | matches only | `rule/tag-payloads@1`, `exempt/invisibles@1/emoji-sequence` | `complete_flag_contexts_and_every_other_tag_payload`, `arbitrary_text_without_tag_payload_passes_hidden_content`. Flag tag sequences are counted; every other payload is a match. |
 | braille-blanks | exercised | `rule/blank-substitutes@1` | `braille_blanks_pass_beside_braille_and_refuse_elsewhere` |
 | emoji-sequences | matches only | `rule/emoji@1`, `exempt/invisibles@1/emoji-sequence` | `invisibles_respect_complete_emoji_and_joining_context`. Registered sequences are matched, not yet enumerated as a registry. |
+| letter-neighbours | exercised | `rule/apostrophe-variants@1` | `apostrophe_variants_repairs_an_accent_only_between_two_letters`. The nearest scalar before the accent that is not a combining mark, and the scalar directly after it, are letters. |
 | nfc-segments | exercised | `rule/non-nfc@1` | `whole_and_segmented_nfc_follow_all_five_corpus_columns`, `nfc_can_create_or_remove_an_invisibles_match` |
 | mark-attachment | exercised | `rule/detached-marks@1` | `detached_marks_uses_scalar_stream_handles_myanmar_keycaps_and_resolves_prose_idempotence` |
 | mark-runs | exercised | `rule/excessive-marks@1` | `an_excessive_mark_run_is_one_occurrence`, `excessive_marks_refuses_seventh_nfd_mark_with_attribution_and_budget_monotonicity`. One occurrence per run, however far it exceeds six marks; the run length is not yet a fact. |

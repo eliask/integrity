@@ -75,8 +75,9 @@ export const CLEANING_STEPS = Object.freeze(
       id: "fold-width",
       cli: "--fold-width",
       step: "fold-width",
-      label: "Fold full-width and half-width letters",
+      label: "Fold full-width, half-width, vertical and small forms",
       short: "Fold width",
+      hint: "Also turns the vertical and small forms of punctuation, such as U+FE35 for (, into ordinary punctuation.",
     },
     {
       id: "nfkc",
@@ -366,8 +367,8 @@ const SELECTOR_WORDS = Object.freeze({
 
 /**
  * What the engine's suggestion says beyond its operations, in the card's words: each control it
- * replaces with a space because it stands inside a line, each ligature it spells as letters, the
- * byte-order-mark reading, and the cases to judge by hand.
+ * replaces with a space because it stands inside a line, each ligature it spells as letters, each
+ * rule the field could repair instead, the byte-order-mark reading, and the cases to judge by hand.
  */
 function suggestionAdvice(suggestion, sourceMap, catalogueRules) {
   if (!suggestion) return [];
@@ -397,6 +398,13 @@ function suggestionAdvice(suggestion, sourceMap, catalogueRules) {
   }
   for (const cp of suggestion.spelled) {
     advice.push(`The field refuses ${scalarLabel(cp, names)}, so the suggestion spells it as letters.`);
+  }
+  for (const rule of suggestion.repairs) {
+    if (rule === "apostrophe-variants@1") {
+      advice.push(
+        `An acute accent between two letters stands for an apostrophe: set ${presentRule(rule, catalogueRules).name} to Repair in the rule list below, and the field writes it as U+2019.`,
+      );
+    }
   }
   if (suggestion.bom) {
     advice.push("The U+FEFF at the very start is a file's encoding signature: the command checks the file with it read as one.");

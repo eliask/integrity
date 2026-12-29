@@ -1,0 +1,25 @@
+# cargo-deny for the Rust prototype only. These examples are never shipped: they run in the
+# prototypes' offline container. The repository's deny.toml allows MIT and Unicode-3.0; this tree
+# also needs Apache-2.0, which unicode-joining-type (under idna) uses alone. From the repository root:
+#   cargo deny --manifest-path examples/integrations/rust/Cargo.toml --config examples/integrations/rust/deny.toml --locked --offline check
+[graph]
+all-features = true
+
+[advisories]
+db-path = "target/gate/advisory-dbs" # relative to where cargo-deny runs: the repository root
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+ignore = []
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

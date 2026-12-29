@@ -14,11 +14,13 @@
 
 ligature|policies|A Latin ligature, such as U+FB01 for fi|FB01 006E 0065|pass|repair:latin-ligatures@1=0066 0069 006E 0065|pass|`latin-ligatures=reject`; `latin-text` admits them
 quotes|policies|Curly quotes and apostrophes|2018 0061 2019 0020 0069 0074 2019 0073|pass|pass|pass|No rule or pack refuses them: every pack shares them; check in the application
+acute-apostrophe|policies|An acute accent (U+00B4) typed for an apostrophe|0064 006F 006E 00B4 0074|pass|repair:apostrophe-variants@1=0064 006F 006E 2019 0074|pass|`apostrophe-variants=repair`; a writing-system pack refuses the accent, and the refusal suggests the repair
 dashes|policies|En and em dashes|0031 2013 0032 0020 2014 0020 0061|pass|pass|pass|The same as curly quotes
 two-spaces|policies|Two spaces in a row|0061 0020 0020 0062|pass|refuse:repeated-spaces@1|pass|`repeated-spaces=reject`
 no-break-space|policies|A no-break space, as in 10 000|0031 0030 00A0 0030 0030 0030|pass|repair:space-variants@1=0031 0030 0020 0030 0030 0030|pass|`space-variants=reject`
 ideographic-space|policies|An ideographic space between Latin words|004A 006F 0068 006E 3000 0053 006D 0069 0074 0068|refuse:nonstandard-separators@1|repair:space-variants@1=004A 006F 0068 006E 0020 0053 006D 0069 0074 0068|refuse:nonstandard-separators@1|Beside Chinese, Japanese or Korean text it passes every preset
 fullwidth|both|Fullwidth letters|FF33 FF2F FF2E FF39|pass|pass|pass|`width-forms=reject`, for identifier-like fields
+vertical-forms|policies|Vertical presentation forms of punctuation, such as U+FE35 for (|FE35 5C71 FE36|pass|pass|pass|A writing-system pack refuses them, and the refusal suggests `text-inspect clean --fold-width`, which turns them into ordinary punctuation
 superscript|policies|A superscript two or three ending a unit symbol, as in square metres|006D 00B2|pass|pass|pass|None: The Unicode Standard (22.4) names it the usual spelling of area and volume units, and every writing-system pack admits it
 subscript|policies|A subscript digit in a chemical formula, as in CO2|0043 004F 2082|pass|pass|pass|None: every writing-system pack admits it, and `nfkc` folds it to an ordinary digit
 math-bold|both|Mathematical bold letters|1D41A 1D41B|pass|refuse:styled-alphanumerics@1|pass|`styled-alphanumerics=reject`

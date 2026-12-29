@@ -1131,6 +1131,7 @@
    "yor Shola fully decomposed": "pass\tnon-nfc@1"
   },
   "samples label:any": {
+   "acute_apostrophe.txt": "pass\tapostrophe-variants@1",
    "arabic_comment.py": "refuse\tline-breaks@1",
    "arabic_with_alm.txt": "refuse\tdirection-marks@1",
    "b-scripter/digit_cyrillic.txt": "refuse\tmixed-script-words@1",
@@ -1319,6 +1320,7 @@
    "zwj_emoji.txt": "pass\touter-whitespace@1"
   },
   "samples label:latin-text": {
+   "acute_apostrophe.txt": "pass\tapostrophe-variants@1",
    "arabic_comment.py": "refuse\tline-breaks@1,repertoire:OutsideRepertoire",
    "arabic_with_alm.txt": "refuse\tdirection-marks@1,repertoire:OutsideRepertoire",
    "b-scripter/digit_cyrillic.txt": "refuse\tmixed-script-words@1,repertoire:OutsideRepertoire",
@@ -1495,6 +1497,7 @@
    "tag_cc_E0001_only.txt": "refuse\tinvisibles@1",
    "tagchar_in_ident.py": "refuse\tinvisibles@1,tag-payloads@1",
    "username_rtl_override.txt": "refuse\tbidi-controls@1,invisibles@1",
+   "vertical_parentheses.txt": "refuse\trepertoire:OutsideRepertoire",
    "vs_E0100_after_emoji.txt": "refuse\tinvisibles@1,repertoire:OutsideRepertoire",
    "vs_E0100_after_han.txt": "refuse\trepertoire:OutsideRepertoire",
    "vs_E0101_after_han.txt": "refuse\trepertoire:OutsideRepertoire",

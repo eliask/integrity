@@ -1,6 +1,7 @@
 //! Fused single-pass dispatcher driving all `RuleMachine` implementations and the 14 stateless
 //! rules from one `ScalarFacts` lookup per scalar.
 
+use super::apostrophes::{ApostropheVariantsMachine, apostrophe_variants_trigger};
 use super::blanks::{BlankSubstitutesMachine, blank_substitutes_trigger};
 use super::core::{
     CTX_BASIC, CTX_FULL, CTX_NONE, CTX_PREV, CtxMode, REPERTOIRE_BIT, RuleMachine, RuleSink,
@@ -68,7 +69,8 @@ pub(crate) const STEP3_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB
     | rule_bit(RuleId::EMOJI)
     | rule_bit(RuleId::INVISIBLES)
     | rule_bit(RuleId::MIXED_SCRIPT_WORDS)
-    | rule_bit(RuleId::NON_NFC);
+    | rule_bit(RuleId::NON_NFC)
+    | rule_bit(RuleId::APOSTROPHE_VARIANTS);
 
 /// Mask of rules that need grapheme-cluster start tracking.
 const CLUSTER_RULES_MASK: u64 = rule_bit(RuleId::EMOJI) | rule_bit(RuleId::INVISIBLES);
@@ -147,7 +149,8 @@ const PREV_ONLY_CTX_RULES: u64 = rule_bit(RuleId::SOURCE_CONTROLS)
 /// `prev_non_format_extender`.
 const BASIC_CTX_RULES: u64 = rule_bit(RuleId::DETACHED_MARKS)
     | rule_bit(RuleId::NONSTANDARD_SEPARATORS)
-    | rule_bit(RuleId::SPACE_VARIANTS);
+    | rule_bit(RuleId::SPACE_VARIANTS)
+    | rule_bit(RuleId::APOSTROPHE_VARIANTS);
 
 /// Rules that need full `SharedContext`.
 const FULL_CTX_RULES: u64 = rule_bit(RuleId::WORD_JOINERS)
@@ -223,6 +226,11 @@ pub(crate) fn stateful_trigger_mask(
     {
         mask |= rule_bit(RuleId::SPACE_VARIANTS);
     }
+    if (enabled_stateful & rule_bit(RuleId::APOSTROPHE_VARIANTS)) != 0
+        && apostrophe_variants_trigger(scalar)
+    {
+        mask |= rule_bit(RuleId::APOSTROPHE_VARIANTS);
+    }
     if (enabled_stateful & rule_bit(RuleId::WORD_JOINERS)) != 0 && word_joiners_trigger(scalar) {
         mask |= rule_bit(RuleId::WORD_JOINERS);
     }
@@ -270,6 +278,61 @@ fn emit_stateless_hits(
         hits &= hits - 1;
     }
     Ok(())
+}
+
+/// `cr` (`cr`) or `line-breaks` alone, through one driver for the machine both share.
+fn run_line_breaks(
+    edition: Edition,
+    text: &str,
+    start: Start,
+    cr: bool,
+    acct: &mut Accounting<'_>,
+    emit: &mut RuleSink<'_>,
+) -> Result<(), Exhaustion> {
+    let trigger = move |scalar: char| {
+        if cr {
+            cr_trigger(scalar)
+        } else {
+            line_breaks_trigger(scalar)
+        }
+    };
+    run_single_char_machine::<_, CTX_NONE>(
+        edition,
+        text,
+        start,
+        LineBreaksMachine::new(cr),
+        trigger,
+        acct,
+        emit,
+    )
+}
+
+/// `nonstandard-separators` (`separators`) or `space-variants` alone, through one driver for the
+/// machine both share.
+fn run_separators(
+    edition: Edition,
+    text: &str,
+    start: Start,
+    separators: bool,
+    acct: &mut Accounting<'_>,
+    emit: &mut RuleSink<'_>,
+) -> Result<(), Exhaustion> {
+    let trigger = move |scalar: char| {
+        if separators {
+            nonstandard_separators_trigger(scalar)
+        } else {
+            space_variants_trigger(scalar)
+        }
+    };
+    run_single_char_machine::<_, CTX_BASIC>(
+        edition,
+        text,
+        start,
+        SeparatorsMachine::new(edition, separators),
+        trigger,
+        acct,
+        emit,
+    )
 }
 
 /// Dispatch one Step 3 rule through its monomorphized single-rule driver so single-rule
@@ -353,24 +416,8 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::CR => run_single_char_machine::<_, CTX_NONE>(
-            edition,
-            text,
-            start,
-            LineBreaksMachine::new(true),
-            cr_trigger,
-            acct,
-            emit,
-        ),
-        RuleId::LINE_BREAKS => run_single_char_machine::<_, CTX_NONE>(
-            edition,
-            text,
-            start,
-            LineBreaksMachine::new(false),
-            line_breaks_trigger,
-            acct,
-            emit,
-        ),
+        RuleId::CR => run_line_breaks(edition, text, start, true, acct, emit),
+        RuleId::LINE_BREAKS => run_line_breaks(edition, text, start, false, acct, emit),
         RuleId::LINE_END_WHITESPACE => run_single_machine::<_, CTX_NONE>(
             edition,
             text,
@@ -443,21 +490,14 @@ pub(crate) fn run_single_step3_rule(
             acct,
             emit,
         ),
-        RuleId::NONSTANDARD_SEPARATORS => run_single_char_machine::<_, CTX_BASIC>(
+        RuleId::NONSTANDARD_SEPARATORS => run_separators(edition, text, start, true, acct, emit),
+        RuleId::SPACE_VARIANTS => run_separators(edition, text, start, false, acct, emit),
+        RuleId::APOSTROPHE_VARIANTS => run_single_char_machine::<_, CTX_BASIC>(
             edition,
             text,
             start,
-            SeparatorsMachine::new(edition, true),
-            nonstandard_separators_trigger,
-            acct,
-            emit,
-        ),
-        RuleId::SPACE_VARIANTS => run_single_char_machine::<_, CTX_BASIC>(
-            edition,
-            text,
-            start,
-            SeparatorsMachine::new(edition, false),
-            space_variants_trigger,
+            ApostropheVariantsMachine::new(edition),
+            apostrophe_variants_trigger,
             acct,
             emit,
         ),
@@ -593,7 +633,7 @@ impl ScalarMemo {
     }
 }
 
-/// Fused single-pass matcher dispatcher for all 33 rules and optional `repertoire`.
+/// Fused single-pass matcher dispatcher for all 34 rules and optional `repertoire`.
 pub(crate) struct FusedDispatcher<'r> {
     edition: Edition,
     start: Start,
@@ -618,6 +658,7 @@ pub(crate) struct FusedDispatcher<'r> {
     blank_subs: BlankSubstitutesMachine,
     nonstandard_seps: SeparatorsMachine,
     space_variants: SeparatorsMachine,
+    apostrophes: ApostropheVariantsMachine,
     word_joiners: WordJoinersMachine,
     paste_debris: PasteDebrisMachine,
     emoji: EmojiMachine,
@@ -676,6 +717,7 @@ impl<'r> FusedDispatcher<'r> {
             blank_subs: BlankSubstitutesMachine::new(edition),
             nonstandard_seps: SeparatorsMachine::new(edition, true),
             space_variants: SeparatorsMachine::new(edition, false),
+            apostrophes: ApostropheVariantsMachine::new(edition),
             word_joiners: WordJoinersMachine::new(edition),
             paste_debris: PasteDebrisMachine::new(edition, start),
             emoji: EmojiMachine::new(edition),
@@ -1013,6 +1055,7 @@ impl<'r> FusedDispatcher<'r> {
         step_rule!(RuleId::BLANK_SUBSTITUTES, blank_subs);
         step_rule!(RuleId::NONSTANDARD_SEPARATORS, nonstandard_seps);
         step_rule!(RuleId::SPACE_VARIANTS, space_variants);
+        step_rule!(RuleId::APOSTROPHE_VARIANTS, apostrophes);
         step_rule!(RuleId::WORD_JOINERS, word_joiners);
         step_rule!(RuleId::PASTE_DEBRIS, paste_debris);
         step_rule!(RuleId::EMOJI, emoji);
@@ -1446,6 +1489,7 @@ impl<'r> FusedDispatcher<'r> {
         finish_rule!(RuleId::BLANK_SUBSTITUTES, blank_subs);
         finish_rule!(RuleId::NONSTANDARD_SEPARATORS, nonstandard_seps);
         finish_rule!(RuleId::SPACE_VARIANTS, space_variants);
+        finish_rule!(RuleId::APOSTROPHE_VARIANTS, apostrophes);
         finish_rule!(RuleId::WORD_JOINERS, word_joiners);
         finish_rule!(RuleId::PASTE_DEBRIS, paste_debris);
         finish_rule!(RuleId::EMOJI, emoji);
@@ -1646,6 +1690,14 @@ mod tests {
                     covered & rule_bit(RuleId::SPACE_VARIANTS),
                     0,
                     "space-variants missing U+{:04X}",
+                    u32::from(ch)
+                );
+            }
+            if matches!(ch, '\u{00B4}' | '\u{1FFD}') {
+                assert_ne!(
+                    covered & rule_bit(RuleId::APOSTROPHE_VARIANTS),
+                    0,
+                    "apostrophe-variants missing U+{:04X}",
                     u32::from(ch)
                 );
             }

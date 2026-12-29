@@ -24,13 +24,15 @@ pub(super) fn compatibility(scalar: char) -> Option<&'static str> {
     tables::COMPATIBILITY_STR.get(start..end)
 }
 
-/// The `<wide>` or `<narrow>` mapping of `scalar`; U+3000 IDEOGRAPHIC SPACE has none here.
+/// The `<wide>` or `<narrow>` mapping of `scalar`, or the `<vertical>` or `<small>` mapping of a
+/// punctuation or symbol form; U+3000 IDEOGRAPHIC SPACE has none here.
 pub(super) fn width(scalar: char) -> Option<char> {
     if scalar < '\u{2000}' {
         return None;
     }
-    let i = tables::WIDTH
-        .binary_search_by_key(&scalar, |&(c, _)| c)
-        .ok()?;
-    tables::WIDTH.get(i).map(|&(_, mapped)| mapped)
+    let key = u16::try_from(u32::from(scalar)).ok()?;
+    let i = tables::WIDTH.binary_search_by_key(&key, |&(c, _)| c).ok()?;
+    tables::WIDTH
+        .get(i)
+        .and_then(|&(_, mapped)| char::from_u32(u32::from(mapped)))
 }

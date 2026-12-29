@@ -1,0 +1,16 @@
+[project]
+name = "text-policy-integrations-python"
+version = "0"
+requires-python = ">=3.12"
+dependencies = [
+    "django==6.1.4",
+    "fastapi==0.168.4",
+    "idna==3.22",
+    "pydantic==2.14.4",
+]
+
+[tool.uv]
+package = false
+# Wheels only, each published at least seven days before the lock was made.
+no-build = true
+exclude-newer = "2026-12-22T00:00:00Z"

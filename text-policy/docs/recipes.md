@@ -1,6 +1,6 @@
-# Command-line and CI recipes
+# Recipes
 
-These commands assume `text-inspect` is on `PATH` (build it with `cargo build --release --locked -p text-policy --bin text-inspect` and use `target/release/text-inspect`). [Inspector guide and exit codes](inspector.md#outcomes-and-exit-codes)
+The command-line and CI recipes assume `text-inspect` is on `PATH` (build it with `cargo build --release --locked -p text-policy --bin text-inspect` and use `target/release/text-inspect`). [Inspector guide and exit codes](inspector.md#outcomes-and-exit-codes)
 
 ## Refuse hidden characters in a commit
 
@@ -240,6 +240,213 @@ text-inspect --policy prose --limit graphemes=..10000 -o comment.txt comment-dra
 ```
 
 `prose` takes multiline text in any writing system: it turns CR and CRLF into LF, removes paste debris and line-end spaces, normalizes to NFC, and refuses control characters, direction controls and hidden characters. `-o` writes the accepted text to a new file only when the check passes. Store the policy's pinned string, from `--print-policy-string --policy prose --limit graphemes=..10000`, wherever the comment is checked again. [Field profiles and rules](policies.md)
+
+## Use it in a validation library
+
+Your application already checks its fields with Zod, Pydantic, serde or a form library, so give each text field its pinned policy there. The value your code then receives is the policy's accepted text, with its repairs applied, and a refusal arrives as that library's own error, one per problem, with its line, column and byte range. Each adapter below is one line per field and adds no dependency to text-policy: they follow each library's published interface, Standard Schema in JavaScript, Pydantic's schema hook in Python and serde's `Deserialize` in Rust.
+
+Each adapter takes the field's pinned `tp1:` string, never a short form, so that an edition upgrade cannot change a field without someone storing a new pin. Expand the short form once, when you configure the field, and store what it prints:
+
+```sh
+text-inspect --print-policy-string --policy-string label:any:graphemes=1..64
+```
+
+In the examples, `DISPLAY_NAME` holds that string, `tp1:u18.0r1:any:bidi-controls@1=reject,...,word-joiners@1=repair:40688734f7f5717d` in full. Every adapter writes each problem the same way, here for a display name with a right-to-left override in it:
+
+```text
+1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1]
+```
+
+That is the line and the column, from 1, the column counted in code points; the range in UTF-8 bytes; the words, which complete a sentence whose subject is the field; and the catalogue ID to key your translations by, since the English can change in any release. A length limit concerns the whole field and has no place: `is longer than this field allows (65 graphemes, at most 64) [limit:max]`. The adapters also give each problem as a record, with the catalogue's next step, such as "Remove the direction control: ...". A value the policy accepts costs one admission; the words are made only for a refusal. A value longer than the adapter's input cap is refused unread, as `input-too-large`. The adapters are experimental, as the one-call check they use for the words. [What each field needs](#what-each-field-needs) · [Show a refusal](../../text-policy-ffi/README.md#show-a-refusal-to-the-person-who-typed-it)
+
+The packages are not published yet: install a binding from a build ([Build the packages](../../text-policy-ffi/README.md#build-the-packages)). Install the validation libraries the way you install anything that runs in your application: exact versions with their hashes in a committed lockfile, installed with install scripts off (`npm ci --ignore-scripts`, `uv sync --locked`, `cargo build --locked`). The adapters add no package to that list.
+
+### JavaScript: Zod, Valibot, TanStack Form and Hono
+
+`tp.standardSchema(pinned, { maxInput })` gives a [Standard Schema](https://standardschema.dev/) v1 object, which TanStack Form and Hono's validator take as they are; `maxInput` is the longest value the field takes, in UTF-16 units, as `maxlength` counts. An object in Zod 4 or Valibot 1 takes only that library's own schemas as members, so the binding gives each the function its transform step takes:
+
+```js
+import { loadTextPolicy, valibotTransform, zodTransform } from "text-policy";
+import * as v from "valibot";
+import * as z from "zod";
+
+const tp = await loadTextPolicy();
+const displayName = tp.standardSchema(DISPLAY_NAME, { maxInput: 512 });
+
+const Signup = z.object({ name: z.string().transform(zodTransform(displayName)) });
+console.log(Signup.parse({ name: "\u00A0Ada Lovelace " })); // { name: "Ada Lovelace" }
+console.log(z.prettifyError(Signup.safeParse({ name: "invoice\u202Egpj.exe" }).error));
+
+const SignupV = v.object({ name: v.pipe(v.string(), v.rawTransform(valibotTransform(displayName))) });
+```
+
+```text
+✖ 1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1]
+  → at name
+```
+
+Zod's issue carries the problem's record in `params.violation`. In TanStack Form, give the schema to a field, `new FieldApi({ form, name: "name", validators: { onChange: displayName } })`; its `state.meta.errors` are then the schema's issues, each with `message` and `violation`. TanStack Form validates with a schema but hands its output to no one, so take the accepted text from the schema when the form submits: `onSubmit: ({ value }) => save(displayName["~standard"].validate(value.name).value)`. In Hono, validate the JSON body with the Zod object, `app.post("/signup", sValidator("json", Signup), (c) => c.json(c.req.valid("json")))` with `sValidator` from `@hono/standard-validator`; a refusal answers 400, here shortened:
+
+```text
+{
+  "data": { "name": "invoice\u202egpj.exe" },
+  "error": [
+    {
+      "code": "custom",
+      "message": "1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1]",
+      "params": { "violation": { "id": "bidi-controls@1", "line": 1, "column": 8, "bytes": [7, 10], "span": [7, 8], ... } },
+      "path": ["name"]
+    }
+  ],
+  "success": false
+}
+```
+
+Hono's default answer, like FastAPI's below, sends the refused value back as it came: the response carries the override itself, shown escaped here. Render only `message`, never `data`, and keep the response out of logs a terminal shows, or answer with your own hook.
+
+In the page, check the field as the person types: `bindInputValidity(input, displayName)` checks the value on every edit and sets the first problem as the control's validity message, which the browser shows and which blocks the submission, as "The text contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'." Check the server's copy again with the same pin, and store the text the schema accepts, not the control's value. [Where to check](destinations.md#where-to-check)
+
+### Python: Pydantic, FastAPI and Django
+
+`tp.TextPolicy(pinned, max_input=N)` reads the pin once; `N` is the longest value the field takes, in code points. Called with a `str`, it returns the accepted text or raises `tp.FieldRefused`, a `ValueError` whose `violations` are the problems' records. In a Pydantic v2 model, it is the field's type annotation:
+
+```python
+from typing import Annotated
+
+from pydantic import BaseModel
+import text_policy as tp
+
+DisplayName = Annotated[str, tp.TextPolicy(DISPLAY_NAME, max_input=256)]
+
+class Signup(BaseModel):
+    name: DisplayName
+
+print(Signup(name="\u00a0Ada Lovelace ").name)  # Ada Lovelace
+Signup(name="invoice\u202egpj.exe")  # raises pydantic.ValidationError
+```
+
+```text
+1 validation error for Signup
+name
+  1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1] [type=text_policy, input_value='invoice\u202egpj.exe', input_type=str]
+```
+
+Pydantic keeps one error per validator, so a field with several problems has one error: its message has a line for each, and its `ctx["violations"]` holds their records. A FastAPI route that takes `Signup` as its body answers 422 with that error, the records included, here shortened:
+
+```text
+{
+  "detail": [
+    {
+      "type": "text_policy",
+      "loc": ["body", "name"],
+      "msg": "1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1]",
+      "input": "invoice\u202egpj.exe",
+      "ctx": { "message": "...", "violations": [{ "id": "bidi-controls@1", "line": 1, "column": 8, "bytes": [7, 10], "span": [7, 8], ... }] }
+    }
+  ]
+}
+```
+
+As with Hono, `input` is the refused value as it came. In a Django form, keep the value as typed and let the policy trim it and decide whether it may be empty, then admit it in `clean_<field>`, one error per problem:
+
+```python
+from django import forms
+
+display_name = tp.TextPolicy(DISPLAY_NAME, max_input=256)
+
+class SignupForm(forms.Form):
+    name = forms.CharField(strip=False, required=False)
+
+    def clean_name(self):
+        try:
+            return display_name(self.cleaned_data["name"])
+        except tp.FieldRefused as refused:
+            raise forms.ValidationError(
+                [forms.ValidationError(tp.format_violation(v), code=v["id"]) for v in refused.violations]
+            ) from None
+```
+
+Django's own `strip=True` trims only what `str.strip()` calls whitespace, and keeps a zero width space or a byte-order mark, which the policy removes; with `required=True`, Django refuses an empty value in its own words before the policy sees it, while the policy's minimum covers empty and blank values alike.
+
+### Rust: serde
+
+`text_policy::field::Field::new(pinned, max_input_bytes)` reads the pin once, and `field.admit(value)` gives the accepted `String` or a `FieldError` that lists the problems and displays them one per line. text-policy depends on nothing, serde included, so the serde newtype `Admitted<F>`, about 40 lines, is in [examples/integrations/rust/src/lib.rs](../../examples/integrations/rust/src/lib.rs) for you to copy:
+
+```rust
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+use text_policy::field::Field;
+
+struct DisplayName;
+
+impl FieldSpec for DisplayName {
+    fn field() -> &'static Field {
+        static FIELD: OnceLock<Field> = OnceLock::new();
+        FIELD.get_or_init(|| Field::new(DISPLAY_NAME, 1024).expect("a pinned policy"))
+    }
+}
+
+#[derive(Deserialize)]
+struct Signup {
+    name: Admitted<DisplayName>,
+}
+
+let signup: Signup = serde_json::from_str(r#"{"name": "\u00a0Ada Lovelace "}"#)?;
+assert_eq!(&*signup.name, "Ada Lovelace");
+let refused = serde_json::from_str::<Signup>(r#"{"name": "invoice\u202egpj.exe"}"#).unwrap_err();
+```
+
+```text
+1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1] at line 1 column 32
+```
+
+The same newtype works in any framework that deserializes requests with serde. A serde error is text alone, so a program reads the problems back from its lines; [`Tags`](../../examples/integrations/rust/src/lib.rs) shows a list whose items' problems start with their index.
+
+### What each field needs
+
+Every configuration below ran through all eight libraries above: 367 cases over 23 fields, in Finnish, French, Chinese, Arabic and Yoruba, with paste debris, decomposed accents, CRLF, outer spaces, direction overrides, a Cyrillic letter in a Latin word, an emoji sequence, too long and empty values. All eight gave the same accepted text and the same problems, each at the same place. [The fields and the cases](../../examples/integrations/fields/cases.json)
+
+- **Display name**: `label:any:graphemes=1..64`; `label:latin-text:graphemes=1..64` for Latin letters only. Required, in any writing system.
+- **Legal name**: `label:any:graphemes=1..256` with every repairing rule set to `reject` (`apostrophe-variants`, `cr`, `hyphen-variants`, `latin-ligatures`, `non-nfc`, `outer-whitespace`, `paste-debris`, `soft-hyphens`, `space-variants`, `word-joiners`). A record must keep its exact spelling, so it tells the person what to fix instead: a decomposed `Rene\u{0301}e` is refused by `non-nfc`, not composed.
+- **Title, tag**: `label:any:graphemes=1..200`, `label:any:graphemes=1..32`. A list of tags keeps its own limits in the application, counted over the accepted tags: `["caf\u{00E9}", "cafe\u{0301}"]` holds one tag twice once both are composed.
+- **Comment or CommonMark post**: `prose:any:line-end-whitespace=permit,graphemes=..10000`, which keeps the two spaces of a hard line break.
+- **Chat message, bio, postal address**: `prose:any` with their lengths, `graphemes=1..4000`, `..300` and `1..300`. A message of spaces alone is refused by a minimum of 1, since `prose` trims a line's trailing spaces.
+- **Product review**: `prose:any:graphemes=1..5000,mixed-script-words=reject`, since a lookalike letter inside a word can get spam past a word filter.
+- **Search query**: `label:any:graphemes=..256`. It normalizes to NFC and trims; folding case, accents and lookalikes for matching is the search index's job.
+- **Filename**: `label:any:graphemes=1..,bytes=..255`, which refuses the override that makes `report\u{202E}fdp.exe` read as `reportexe.pdf`. It passes `../etc/passwd` and `CON`: path separators, `.` and `..`, and the reserved names of each system are for the application's path grammar.
+- **Commit message**: `prose:any`. **Code snippet or configuration value**: `source:any`, which changes nothing and refuses what a reviewer cannot see.
+- **Text for a language model**: `source:any` for data and the `instructions` recipe for what the operator writes. [Check text for a language model](#check-text-for-a-language-model)
+- **Name in an HTML input with `maxlength="20"`**: `label:any:graphemes=1..,utf16=..20`, checked in the page before the browser cuts it. A decomposed `Rene\u{0301}e Dupont-Laurent`, 21 units as typed, fits once composed.
+- **Account name**: the application's grammar, such as 3 to 32 of `a-z`, `0-9` and `_`, never repaired, and for international names a comparison under UTS #39. [Account names and identifiers](policies.md#account-names-and-identifiers)
+- **Password**: no policy that repairs. Trimming, NFC or removing a hidden character changes the secret, so the person could no longer sign in with what they typed. If you want a check, refuse and never repair, as `any:controls-except-lf=reject,line-breaks=reject` does: it passes `  correct horse  ` and a decomposed accent unchanged.
+
+### Check an email message
+
+Check each part of a message by what it is: the address by the address grammar, and the display name, the subject and the body by text policies. text-policy does not validate addresses.
+
+- **Address**: the application's grammar, here an ASCII local part (RFC 5322's dot-atom) and a domain name converted to its ASCII form under UTS #46, the mapping browsers apply: Node.js's `domainToASCII` from `node:url`, Python's `idna` package (`idna.encode(domain, uts46=True)`) or Rust's `idna` crate. Store the converted address: `ada@Bücher.example` becomes `ada@xn--bcher-kva.example`. The grammar decides that the address can be sent to; the conversion decides the domain's one spelling. Neither stops a lookalike: `ada@p\u{0430}ypal.com`, with a Cyrillic letter, converts to `ada@xn--pypal-4ve.com`, so show the converted domain where it matters, or compare it with the domains you know. A local part outside ASCII needs SMTPUTF8 from every server on the way, which this grammar does not assume.
+- **Display name**: `label:any:graphemes=..64`. It refuses `P\u{0430}yPal Support` (a Cyrillic letter in a Latin word) and a direction override, and removes a hidden word joiner from `Pay\u{2060}Pal`. It passes `service@paypal.com`, since no text check can tell a name that reads like an address: show the address beside the name.
+- **Subject**: `label:any:graphemes=..150`.
+- **Body**: `prose:any:line-end-whitespace=permit`, which keeps the trailing space of the `-- ` signature separator and the trailing spaces of `format=flowed` (RFC 3676). It turns CRLF into LF: write CRLF again when you send.
+
+[The address grammar in each language](../../examples/integrations/js/app.mjs) · [Python](../../examples/integrations/python/app.py) · [Rust](../../examples/integrations/rust/src/lib.rs) · [RFC 3676](https://www.rfc-editor.org/rfc/rfc3676) · [UTS #46](https://www.unicode.org/reports/tr46/)
+
+### Run the prototypes
+
+[examples/integrations](../../examples/integrations) runs the shared table through every library above and checks that all of them agree. Their packages run only in a Podman container: the first command installs them from the committed lockfiles, with the network, and the second runs offline, with the repository mounted read-only. It needs Podman, Node.js 22, uv and Rust with its `wasm32-unknown-unknown` target on the host; the container image is the official Rust image, pinned by digest:
+
+```sh
+examples/integrations/run.sh fetch
+examples/integrations/run.sh
+```
+
+```text
+agreement: 367 cases (243 passes, 124 refusals) in 8 libraries (js-hono, js-tanstack, js-valibot, js-zod, py-django, py-fastapi, py-pydantic, rs-serde): the same in every library and as the table expects
+package ages: 15 pypi, 9 npm, 21 crates; all published by 2026-12-22
+```
+
+Each library's normalized report is in `target/integrations/results`, beside the error it shows for one refusal. The last line checks that every locked package, dependencies of dependencies included, was published at least seven days before the lockfiles were made.
 
 ## Check text for a language model
 

@@ -74,7 +74,7 @@ ICU formats a negative number with U+2212 MINUS SIGN, not U+002D HYPHEN-MINUS, f
 U+00B4 ACUTE ACCENT is a spacing symbol; the tone mark that belongs on a letter is U+0301 COMBINING ACUTE ACCENT. 10 of 997 Yoruba sentences in FLORES-200 type U+00B4 after a letter, as in U+1EB9 U+00B4, so a search for the correctly spelled word misses them. NFKC makes it worse: it turns U+00B4 into a space followed by U+0301, which then sits on the space.
 
 - **See it:** `printf '\u1EB9\u00B4\n' | text-inspect` prints `no inspection warnings` and only notes `Typography: Compatibility character (1, first U+00B4 ACUTE ACCENT at 1:2)`. [U+00B4 in UnicodeData.txt](../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt) maps it to `<compat> 0020 0301`.
-- **Do:** in fields for languages written with tone marks, replace a letter followed by U+00B4 with the letter and U+0301, then apply NFC. text-policy notes the character but has no rule that repairs it.
+- **Do:** in fields for languages written with tone marks, replace a letter followed by U+00B4 with the letter and U+0301, then apply NFC. text-policy notes the character, and its `apostrophe-variants` rule leaves an accent that ends a word: it repairs U+00B4 only between two letters, where Aymara, Kirundi and Guarani writers type it for an apostrophe (409 of 410, 170 of 172 and 8 of 11 of their accents in FLORES-200 dev and devtest) and Yoruba writers almost never (1 of 18).
 
 ### A wrong decoding leaves C1 control characters
 

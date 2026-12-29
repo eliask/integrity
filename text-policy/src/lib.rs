@@ -29,6 +29,8 @@ mod editions;
 #[forbid(unsafe_code)]
 mod execution;
 #[forbid(unsafe_code)]
+pub mod field;
+#[forbid(unsafe_code)]
 #[cfg(feature = "edition-u18")]
 mod generated_properties;
 // The test-only fixture edition's tables, which only edition-matrix test builds compile

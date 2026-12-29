@@ -87,6 +87,7 @@ test("a character the field accepts elsewhere is named on the card, with no step
         names: [],
         operations: [],
         recipe: null,
+        repairs: [],
         spelled: [],
         trial: "nothing",
       },
@@ -95,6 +96,30 @@ test("a character the field accepts elsewhere is named on the card, with no step
   const view = buildCleaningView({ state, markers: [], policyName: "Source code", fieldActive: true });
   assert.deepEqual(view.advice, [
     "U+000C FORM FEED (FF) is refused in some places, but the field accepts it elsewhere in the text, so no cleaning removes it: change it by hand at the places marked as refused.",
+  ]);
+});
+
+test("an accent typed for an apostrophe names the rule to set to Repair", () => {
+  const state = {
+    ...stateFor("don\u00B4t", null),
+    catalogueRules: { "apostrophe-variants@1": { title: "Accents typed as apostrophes", supportsRepair: true } },
+    evaluationVm: {
+      suggestion: {
+        bom: null,
+        in_line: [],
+        manual: [],
+        names: [],
+        operations: [],
+        recipe: null,
+        repairs: ["apostrophe-variants@1"],
+        spelled: [],
+        trial: "accepted",
+      },
+    },
+  };
+  const view = buildCleaningView({ state, markers: [], policyName: "Multiline prose", fieldActive: true });
+  assert.deepEqual(view.advice, [
+    "An acute accent between two letters stands for an apostrophe: set Accents typed as apostrophes to Repair in the rule list below, and the field writes it as U+2019.",
   ]);
 });
 
@@ -123,6 +148,7 @@ test("C1 controls show per-code-page manual choices with no automatic removal", 
         names: [],
         operations: [],
         recipe: null,
+        repairs: [],
         spelled: [],
         trial: "nothing",
       },

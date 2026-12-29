@@ -137,7 +137,7 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
-pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 10] = [
+pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 11] = [
     RuleId::CR,
     RuleId::SOFT_HYPHENS,
     RuleId::DIRECTION_MARKS,
@@ -148,6 +148,7 @@ pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 10] = [
     RuleId::LINE_END_WHITESPACE,
     RuleId::OUTER_WHITESPACE,
     RuleId::LATIN_LIGATURES,
+    RuleId::APOSTROPHE_VARIANTS,
 ];
 
 // The preliminary passes are every repairable rule but NFC, in descriptor repair priority, and
@@ -887,6 +888,10 @@ mod tests {
             "\u{2011}",
             "\u{FB02}",
             "\u{FB01}\u{0301}",
+            "don\u{00B4}t",
+            "e\u{0301}\u{00B4}s",
+            "\u{00B4}a",
+            "a\u{00B4}\u{0301}b",
             "\u{3000}",
             "  ",
             "\u{0600}",
