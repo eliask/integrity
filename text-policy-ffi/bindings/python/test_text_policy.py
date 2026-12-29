@@ -1263,7 +1263,7 @@ class TestReference(unittest.TestCase):
         self.assertEqual(len(documented), len(shown), "a call is listed twice")
 
         public: set[str] = {f"tp.{name}" for name in tp.__all__ if inspect.isfunction(getattr(tp, name))}
-        public.add("tp.Options")
+        public.update({"tp.Options", "tp.TextPolicy"})
         for cls, instance in ((tp.Policy, "policy"), (tp.Options, None)):
             prefix = "tp.Policy" if cls is tp.Policy else "tp.Options"
             for name, member in vars(cls).items():
@@ -1284,8 +1284,8 @@ class TestReference(unittest.TestCase):
                 if isinstance(target, property):
                     self.assertIsNone(params)
                     continue
-                if target is tp.Options:
-                    function = tp.Options.__init__
+                if target in (tp.Options, tp.TextPolicy):
+                    function = target.__init__  # type: ignore[misc]
                 else:
                     function = target.__func__ if isinstance(target, classmethod) else target
                 signature = list(inspect.signature(function).parameters.values())
@@ -2447,6 +2447,80 @@ class TestCaps(unittest.TestCase):
             self.assertNotEqual(rule, review, name)
             self.assertIsNone(tp.explain(name))
         self.assertIsNotNone(tp.explain("repertoire:outside_repertoire"))
+
+
+class TestTextPolicyField(unittest.TestCase):
+    """The validator for validation libraries runs the shared field table every adapter runs."""
+
+    TABLE = REPO_ROOT / "examples/integrations/fields"
+
+    @staticmethod
+    def text(value: object) -> str:
+        return value if isinstance(value, str) else value["repeat"] * value["times"]  # type: ignore[index]
+
+    @staticmethod
+    def summary(violation: tp.FieldViolation) -> str:
+        if violation["line"] is None:
+            return violation["id"]
+        start, end = violation["bytes"]  # type: ignore[misc]
+        return f"{violation['id']} {violation['line']}:{violation['column']} {start}-{end}"
+
+    def test_every_policy_field_of_the_shared_table_gives_the_expected_outcome(self) -> None:
+        fields = json.loads((self.TABLE / "fields.json").read_text(encoding="utf-8"))["fields"]
+        cases = json.loads((self.TABLE / "cases.json").read_text(encoding="utf-8"))
+        checked = 0
+        for field in fields:
+            if "pinned" not in field:
+                continue  # checked by the application's grammar, not by a policy
+            validator = tp.TextPolicy(field["pinned"], max_input=field["max_input"])
+            for case in (case for case in cases if case["field"] == field["name"]):
+                label = f"{field['name']}/{case['case']}"
+                value = self.text(case["input"])
+                if case["outcome"] == "pass":
+                    self.assertEqual(validator(value), case["text"], label)
+                    if field["name"] == "password":
+                        self.assertEqual(case["text"], value, f"{label}: a password is never changed")
+                else:
+                    with self.assertRaises(tp.FieldRefused, msg=label) as refused:
+                        validator(value)
+                    got = [self.summary(violation) for violation in refused.exception.violations]
+                    self.assertEqual(got, case["violations"], label)
+                checked += 1
+        self.assertGreater(checked, 300)
+
+    def test_a_refusal_reads_as_every_adapter_writes_it(self) -> None:
+        fields = json.loads((self.TABLE / "fields.json").read_text(encoding="utf-8"))["fields"]
+        pinned = next(field["pinned"] for field in fields if field["name"] == "display_name")
+        field = tp.TextPolicy(pinned, max_input=256)
+        self.assertEqual(field("  Ada\u00a0Lovelace "), "Ada Lovelace")
+        with self.assertRaises(tp.FieldRefused) as refused:
+            field("Ad\u00e4\nAl\u202eice")
+        self.assertIsInstance(refused.exception, ValueError)
+        self.assertEqual(
+            str(refused.exception),
+            "1:4 (bytes 4-5): contains a line break (U+000A LINE FEED (LF)) after 'Ad\u00e4' [line-breaks@1]\n"
+            "2:3 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al' on line 2 "
+            "[bidi-controls@1]",
+        )
+        self.assertEqual(refused.exception.violations[1]["span"], [6, 7])
+        with self.assertRaises(tp.FieldRefused) as refused:
+            field("")
+        self.assertEqual(str(refused.exception), "is shorter than this field requires (0 graphemes, at least 1) [limit:min]")
+        with self.assertRaises(tp.FieldRefused) as refused:
+            tp.TextPolicy(pinned, max_input=4)("Ada Lovelace")
+        self.assertEqual(str(refused.exception), "is too long to check (more than 4 code points) [input-too-large]")
+        with self.assertRaises(tp.TextPolicyError):
+            tp.TextPolicy("label:any", max_input=16)
+
+    def test_the_binding_imports_no_validation_library(self) -> None:
+        tree = ast.parse((BINDINGS_DIR / "text_policy.py").read_text(encoding="utf-8"))
+        top_level = {
+            alias.name.split(".")[0]
+            for node in tree.body
+            if isinstance(node, (ast.Import, ast.ImportFrom))
+            for alias in node.names
+        } | {node.module.split(".")[0] for node in tree.body if isinstance(node, ast.ImportFrom) and node.module}
+        self.assertFalse(top_level & {"pydantic", "pydantic_core", "django", "fastapi"}, top_level)
 
 
 if __name__ == "__main__":

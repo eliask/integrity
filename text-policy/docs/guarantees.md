@@ -71,6 +71,15 @@ A pinned `tp1:` string gets the same decision, accepted text, repairs and violat
 - `text_policy::check`: `check` and `Policy::check`, `Checked`, `CheckMessage`, `CheckChange`, `CheckError`
   - **Tier.** Experimental
   - **Tested in.** [`a_check_gives_what_the_three_steps_give` in check.rs](../src/check.rs)
+- `text_policy::field`, one field's check for a validation library: `Field::new`, `policy`, `admit`; `FieldError` (`violations`), `FieldViolation`
+  - **Tier.** Experimental, as the check it calls
+  - **Tested in.** [`every_policy_field_of_the_shared_table_gives_the_expected_outcome` in field.rs](../src/field.rs)
+- Python: the field validator `TextPolicy`, with `FieldRefused`, `FieldViolation` and `format_violation`
+  - **Tier.** Experimental, as the check it calls
+  - **Tested in.** [Python suite](../../text-policy-ffi/bindings/python/test_text_policy.py)
+- JavaScript: the field schema, `standardSchema` on what `loadTextPolicy` returns, with `formatViolation`, `zodTransform`, `valibotTransform` and `bindInputValidity`
+  - **Tier.** Experimental, as the check it calls
+  - **Tested in.** [JS/WASM suite](../../text-policy-ffi/bindings/js/test.mjs) · [field_validity_browser.test.mjs](../../web/tests/field_validity_browser.test.mjs)
 - `Policy::admit_many`
   - **Tier.** Experimental
   - **Tested in.** [admit_many.rs](../tests/admit_many.rs)

@@ -4,7 +4,7 @@
  * Defaults to loading `text_policy_ffi_admit.wasm`, or its `_simd` build, beside this module:
  * `Policy.parse`, `Policy.build`, `policy.admit` and `editions`, with every writing-system pack,
  * emoji support and IVD sequence data, and without the inspection, review, transform, describe,
- * check, batch admission, catalogue or scalar-names surfaces. Use the default `text-policy` entry
+ * check, batch admission, field schema, catalogue or scalar-names surfaces. Use the default `text-policy` entry
  * point when you need those surfaces.
  */
 import { loadTextPolicy as loadFull } from "./text-policy.mjs";
@@ -54,6 +54,10 @@ export {
   STATUS_STORAGE_CAPACITY,
   STATUS_UNSUPPORTED,
   TextPolicyError,
+  bindInputValidity,
+  formatViolation,
+  valibotTransform,
+  zodTransform,
 } from "./text-policy.mjs";
 
 /**

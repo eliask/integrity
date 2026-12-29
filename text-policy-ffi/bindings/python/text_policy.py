@@ -790,6 +790,25 @@ class CheckMessage(TypedDict):
     text: str
 
 
+class FieldViolation(TypedDict):
+    """Experimental: one finding of a refusal from a field validator (`TextPolicy` in Python,
+    `standardSchema` in JavaScript), in the form every binding's adapter gives it: `id`, the
+    catalogue ID of the primary reason (or `input-too-large` for a value over the input cap);
+    `message`, its words completing a sentence whose subject is the field; `next_step`, what the
+    person can do; `line` and `column`, from 1, where it starts (a line feed ends a line, and a
+    column counts code points); `bytes`, its range in UTF-8 bytes of the value; and `span`, the
+    same range counted as `admit` counts the input. The last four are None (null) for the whole
+    field, as for a length limit."""
+
+    id: str
+    message: str
+    next_step: str
+    line: int | None
+    column: int | None
+    bytes: list[int] | None
+    span: list[int] | None
+
+
 class TransformEdit(TypedDict):
     """Experimental: one edit of a recipe operation. `before` is the range it replaced in the text
     the operation was given, and `after` where its `replacement` lies in the text it made, both
@@ -2658,6 +2677,98 @@ def scalar_labels(edition: str, text: str, lib_path: str | os.PathLike[str] | No
     return labels
 
 
+def format_violation(violation: FieldViolation) -> str:
+    """`LINE:COLUMN (bytes START-END): MESSAGE [ID]`, or `MESSAGE [ID]` for the whole field: the
+    form every binding's adapter writes a violation in."""
+    where = ""
+    if violation["line"] is not None and violation["bytes"] is not None:
+        start, end = violation["bytes"]
+        where = f"{violation['line']}:{violation['column']} (bytes {start}-{end}): "
+    return f"{where}{violation['message']} [{violation['id']}]"
+
+
+class FieldRefused(ValueError):
+    """Experimental: a `TextPolicy` field refused a value. `violations` lists each finding as a
+    `FieldViolation`; the message has one line for each, as `format_violation` writes it."""
+
+    def __init__(self, violations: list[FieldViolation]) -> None:
+        self.violations = violations
+        super().__init__("\n".join(format_violation(violation) for violation in violations))
+
+
+class TextPolicy:
+    """Experimental: one field's pinned policy as a validator, for validation libraries.
+
+    `TextPolicy(pinned, max_input=N)` reads the pinned `tp1:` string once (a short form is
+    refused) and caps values at `N` code points. Calling it with a `str` returns the accepted
+    text, repairs applied, the only text to store, or raises `FieldRefused`. In Pydantic v2,
+    `Annotated[str, TextPolicy(pinned, max_input=N)]` validates a field the same way and reports
+    a refusal as one `text_policy` error at the field, every finding a line of its message and a
+    record in its `ctx["violations"]`; the binding imports nothing from Pydantic until Pydantic
+    asks it for a schema.
+
+    A pass costs one admission; only a refusal runs `Policy.check` for the words.
+    """
+
+    def __init__(
+        self, pinned: str, *, max_input: int, lib_path: str | os.PathLike[str] | None = None
+    ) -> None:
+        self.policy = Policy.parse(pinned, lib_path)
+        self.options = self.policy.options_for_text(max_input)
+
+    def __repr__(self) -> str:
+        return f"TextPolicy({self.policy.policy_string!r}, max_input={self.options.max_code_points})"
+
+    def __call__(self, value: str) -> str:
+        try:
+            result = self.policy.admit(value, self.options)
+        except TextPolicyError as error:
+            if error.status != STATUS_INPUT_TOO_LARGE:
+                raise
+            message = f"is too long to check (more than {error.limit} code points)"
+            raise FieldRefused(
+                [FieldViolation(id="input-too-large", message=message, next_step="", line=None, column=None, bytes=None, span=None)]
+            ) from None
+        if isinstance(result, Accepted):
+            return result.text
+        checked = self.policy.check(value, self.options)
+        raise FieldRefused([_field_violation(value, message) for message in checked.messages])
+
+    def __get_pydantic_core_schema__(self, source: Any, handler: Any) -> Any:
+        from pydantic_core import PydanticCustomError, core_schema
+
+        def validate(value: str) -> str:
+            try:
+                return self(value)
+            except FieldRefused as refused:
+                # Pydantic keeps one error per validator: every finding is in its message and,
+                # as records, in its context.
+                raise PydanticCustomError(
+                    "text_policy", "{message}", {"message": str(refused), "violations": refused.violations}
+                ) from None
+
+        return core_schema.no_info_after_validator_function(validate, handler(source))
+
+
+def _field_violation(value: str, message: CheckMessage) -> FieldViolation:
+    span = message["span"]
+    if span is None:
+        return FieldViolation(
+            id=message["id"], message=message["text"], next_step=message["next_step"],
+            line=None, column=None, bytes=None, span=None,
+        )
+    start, end = span
+    before = value[:start]
+    line_start = before.rfind("\n") + 1
+    byte_start = len(before.encode("utf-8", "surrogatepass"))
+    byte_end = byte_start + len(value[start:end].encode("utf-8", "surrogatepass"))
+    return FieldViolation(
+        id=message["id"], message=message["text"], next_step=message["next_step"],
+        line=before.count("\n") + 1, column=start - line_start + 1,
+        bytes=[byte_start, byte_end], span=[start, end],
+    )
+
+
 def utf16_range(value: str, start: int, end: int) -> tuple[int, int]:
     """The code-point range `[start, end)` of `value`, as the ranges of a `str` count, in UTF-16
     code units: the range a browser's `textarea.setSelectionRange(start, end)` takes, since a
@@ -2849,6 +2960,8 @@ __all__ = [
     "EncodingSubject",
     "ExactLocation",
     "Feature",
+    "FieldRefused",
+    "FieldViolation",
     "Finding",
     "FindingReason",
     "Findings",
@@ -2905,6 +3018,7 @@ __all__ = [
     "Status",
     "Subject",
     "SubjectCount",
+    "TextPolicy",
     "TextPolicyError",
     "TransformEdit",
     "TransformHistory",
@@ -2916,6 +3030,7 @@ __all__ = [
     "catalogue",
     "editions",
     "explain",
+    "format_violation",
     "inspect",
     "review",
     "scalar_labels",

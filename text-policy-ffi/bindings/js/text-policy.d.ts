@@ -397,6 +397,16 @@ export interface CheckMessage {
   span: number[] | null;
   text: string;
 }
+/** Experimental: one finding of a refusal from a field validator (`TextPolicy` in Python, `standardSchema` in JavaScript), in the form every binding's adapter gives it: `id`, the catalogue ID of the primary reason (or `input-too-large` for a value over the input cap); `message`, its words completing a sentence whose subject is the field; `next_step`, what the person can do; `line` and `column`, from 1, where it starts (a line feed ends a line, and a column counts code points); `bytes`, its range in UTF-8 bytes of the value; and `span`, the same range counted as `admit` counts the input. The last four are None (null) for the whole field, as for a length limit. */
+export interface FieldViolation {
+  bytes: number[] | null;
+  column: number | null;
+  id: string;
+  line: number | null;
+  message: string;
+  next_step: string;
+  span: number[] | null;
+}
 /** Experimental: one edit of a recipe operation. `before` is the range it replaced in the text the operation was given, and `after` where its `replacement` lies in the text it made, both in UTF-8 bytes of those texts. */
 export interface TransformEdit {
   after: number[];
@@ -788,6 +798,8 @@ export interface TextPolicy {
     parse(pinned: string | Bytes): Policy;
     build(settings: BuildSettings): Policy;
   };
+  /** Experimental: a field's pinned policy as a Standard Schema v1 validator; `maxInput` counts UTF-16 units. */
+  standardSchema(pinned: string, options: { maxInput: U64 }): FieldSchema;
   editions(): { id: string; digest: string }[];
   /** The shared catalogue: names, explanations and next steps, keyed by stable IDs. */
   catalogue(): Catalogue;
@@ -828,6 +840,47 @@ export interface TextPolicy {
     dealloc(ptr: number, size: number): void;
   };
 }
+
+/** One issue of a field schema: the violation in the form `formatViolation` writes, and the violation itself (absent for a value that is not a string). */
+export interface FieldIssue {
+  readonly message: string;
+  readonly path?: undefined;
+  readonly violation?: FieldViolation;
+}
+
+/** A Standard Schema v1 result: the accepted text, or one issue per finding. */
+export type FieldResult = { readonly value: string; readonly issues?: undefined } | { readonly issues: readonly FieldIssue[] };
+
+/** Experimental: a field's pinned policy as a Standard Schema v1 validator, from `standardSchema`. */
+export interface FieldSchema {
+  readonly "~standard": {
+    readonly version: 1;
+    readonly vendor: "text-policy";
+    validate(value: unknown): FieldResult;
+    readonly types?: { readonly input: string; readonly output: string };
+  };
+  readonly policy: Policy;
+  dispose(): void;
+}
+
+/** Experimental: `LINE:COLUMN (bytes START-END): MESSAGE [ID]`, or `MESSAGE [ID]` for the whole field. */
+export declare function formatViolation(violation: FieldViolation): string;
+
+/** Experimental: `z.string().transform(zodTransform(schema))` in Zod 4: the accepted text, or each violation as a custom issue. */
+export declare function zodTransform(
+  schema: FieldSchema,
+): (value: string, ctx: { addIssue(issue: { code: "custom"; message: string; params: { violation?: FieldViolation }; input: string }): void }) => string;
+
+/** Experimental: `v.pipe(v.string(), v.rawTransform(valibotTransform(schema)))` in Valibot 1: the accepted text, or each violation as an issue. */
+export declare function valibotTransform<Never>(
+  schema: FieldSchema,
+): (context: { dataset: { value: string }; addIssue(info: { message: string }): void; NEVER: Never }) => string | Never;
+
+/** Experimental: check an input or textarea on every edit and set its custom validity from the first violation; returns a function that stops. */
+export declare function bindInputValidity(
+  element: { value: string; setCustomValidity(message: string): void; addEventListener(type: "input", listener: () => void): void; removeEventListener(type: "input", listener: () => void): void },
+  schema: FieldSchema,
+): () => void;
 
 /** Options of `loadTextPolicy`. */
 export interface LoadOptions {

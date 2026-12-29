@@ -27,7 +27,11 @@ import {
   STATUS_STORAGE_CAPACITY,
   STATUS_UNSUPPORTED,
   TextPolicyError,
+  bindInputValidity,
+  formatViolation,
   loadTextPolicy,
+  valibotTransform,
+  zodTransform,
 } from "./text-policy.mjs";
 
 const REPO_ROOT = new URL("../../../", import.meta.url);
@@ -692,6 +696,11 @@ test("the README's JavaScript reference names every call with its real parameter
     "tp.review": tp.review,
     "tp.transform": tp.transform,
     "policy.clean": policy.clean,
+    "tp.standardSchema": tp.standardSchema,
+    formatViolation: binding.formatViolation,
+    zodTransform: binding.zodTransform,
+    valibotTransform: binding.valibotTransform,
+    bindInputValidity: binding.bindInputValidity,
   };
   const publicCalls = new Set();
   for (const [name, value] of Object.entries(binding)) {
@@ -726,6 +735,7 @@ test("the README's JavaScript reference names every call with its real parameter
     "tp.transform": (group) => tp.transform(REMOVE_ETX, "a", tp.Options.forMaxInput(8), group),
     "policy.clean": (group) => policy.clean(REMOVE_ETX, "a", tp.Options.forMaxInput(8), group),
     "policy.check": (group) => policy.check("a", tp.Options.forMaxInput(8), group),
+    "tp.standardSchema": (group) => tp.standardSchema(policy.policyString(), group),
   };
   for (const [path, params] of documented) {
     if (params === null) continue;
@@ -2404,6 +2414,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
         () => parsed.clean(REMOVE_ETX, "a", caps),
         () => parsed.check("a", caps),
         () => parsed.admitMany(["a"], caps),
+        () => admit.standardSchema(pinned, { maxInput: 16 }),
       ]) {
         assert.throws(call, (err) => err instanceof TextPolicyError && err.status === STATUS_UNSUPPORTED);
       }
@@ -2644,4 +2655,106 @@ test("explain distinguishes all seven colliding rule and review IDs", () => {
     assert.equal(tp.explain(name), null);
   }
   assert.ok(tp.explain("repertoire:outside_repertoire"));
+});
+
+const FIELD_TABLE_URL = new URL("examples/integrations/fields/", REPO_ROOT);
+
+/** `ID LINE:COLUMN START-END`, or `ID` for the whole field, as the shared table writes them. */
+function violationSummary(violation) {
+  return violation.line === null
+    ? violation.id
+    : `${violation.id} ${violation.line}:${violation.column} ${violation.bytes[0]}-${violation.bytes[1]}`;
+}
+
+test("a field schema runs the shared field table every adapter runs", async () => {
+  const { fields } = JSON.parse(await readFile(new URL("fields.json", FIELD_TABLE_URL), "utf8"));
+  const cases = JSON.parse(await readFile(new URL("cases.json", FIELD_TABLE_URL), "utf8"));
+  let checked = 0;
+  for (const field of fields.filter((entry) => entry.pinned !== undefined)) {
+    // The table's caps count code points: two UTF-16 units at most each.
+    const schema = tp.standardSchema(field.pinned, { maxInput: 2 * field.max_input });
+    try {
+      for (const entry of cases.filter((item) => item.field === field.name)) {
+        const label = `${field.name}/${entry.case}`;
+        const value = typeof entry.input === "string" ? entry.input : entry.input.repeat.repeat(entry.input.times);
+        const result = schema["~standard"].validate(value);
+        if (entry.outcome === "pass") {
+          assert.deepEqual(result, { value: entry.text }, label);
+          if (field.name === "password") assert.equal(entry.text, value, `${label}: a password is never changed`);
+        } else {
+          assert.deepEqual(result.issues.map((issue) => violationSummary(issue.violation)), entry.violations, label);
+          assert.deepEqual(result.issues.map((issue) => issue.message), result.issues.map((issue) => formatViolation(issue.violation)), label);
+        }
+        checked += 1;
+      }
+    } finally {
+      schema.dispose();
+    }
+  }
+  assert.ok(checked > 300, `only ${checked} cases ran`);
+});
+
+test("a field schema is a Standard Schema whose refusals read as every adapter writes them", async () => {
+  const { fields } = JSON.parse(await readFile(new URL("fields.json", FIELD_TABLE_URL), "utf8"));
+  const pinned = fields.find((field) => field.name === "display_name").pinned;
+  const schema = tp.standardSchema(pinned, { maxInput: 256 });
+  try {
+    const standard = schema["~standard"];
+    assert.equal(standard.version, 1);
+    assert.equal(standard.vendor, "text-policy");
+    assert.deepEqual(standard.validate("  Ada\u{A0}Lovelace "), { value: "Ada Lovelace" });
+    const refused = standard.validate("Ad\u{E4}\nAl\u{202E}ice");
+    assert.deepEqual(refused.issues.map((issue) => issue.message), [
+      "1:4 (bytes 4-5): contains a line break (U+000A LINE FEED (LF)) after 'Ad\u{E4}' [line-breaks@1]",
+      "2:3 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al' on line 2 [bidi-controls@1]",
+    ]);
+    assert.deepEqual(refused.issues[1].violation.span, [6, 7]);
+    // A code point above U+FFFF is two UTF-16 units, one column and four bytes.
+    const emoji = standard.validate("\u{1F600}\u{202E}");
+    assert.deepEqual([emoji.issues[0].violation.column, emoji.issues[0].violation.bytes, emoji.issues[0].violation.span], [2, [4, 7], [2, 3]]);
+    assert.deepEqual(standard.validate("").issues.map((issue) => issue.message), [
+      "is shorter than this field requires (0 graphemes, at least 1) [limit:min]",
+    ]);
+    assert.deepEqual(standard.validate(7), { issues: [{ message: "is 7, not a string [type]" }] });
+    const small = tp.standardSchema(pinned, { maxInput: 4 });
+    assert.deepEqual(small["~standard"].validate("Ada Lovelace").issues.map((issue) => issue.message), [
+      "is too long to check (more than 4 UTF-16 units) [input-too-large]",
+    ]);
+    small.dispose();
+    assert.throws(() => tp.standardSchema("label:any", { maxInput: 16 }), TextPolicyError);
+    assert.throws(() => tp.standardSchema(pinned, { maxInput: 16, max: 1 }), TypeError);
+
+    // The glue for libraries that take no Standard Schema inside an object: what each adds.
+    const added = [];
+    assert.equal(zodTransform(schema)(" Ada ", { addIssue: (issue) => added.push(issue) }), "Ada");
+    zodTransform(schema)("A\u{202E}", { addIssue: (issue) => added.push(issue) });
+    assert.deepEqual(added.map((issue) => [issue.code, issue.message, issue.params.violation.id]), [
+      ["custom", "1:2 (bytes 1-4): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'A' [bidi-controls@1]", "bidi-controls@1"],
+    ]);
+    const NEVER = Symbol("never");
+    const valibot = valibotTransform(schema);
+    const messages = [];
+    assert.equal(valibot({ dataset: { value: " Ada " }, addIssue: (info) => messages.push(info.message), NEVER }), "Ada");
+    assert.equal(valibot({ dataset: { value: "" }, addIssue: (info) => messages.push(info.message), NEVER }), NEVER);
+    assert.deepEqual(messages, ["is shorter than this field requires (0 graphemes, at least 1) [limit:min]"]);
+
+    // The browser helper on a stand-in element: the first violation's words, cleared once fixed.
+    const listeners = new Set();
+    const element = {
+      value: "Al\u{202E}",
+      validity: null,
+      setCustomValidity(message) { this.validity = message; },
+      addEventListener(type, listener) { assert.equal(type, "input"); listeners.add(listener); },
+      removeEventListener(type, listener) { listeners.delete(listener); },
+    };
+    const stop = bindInputValidity(element, schema);
+    assert.equal(element.validity, "The text contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'.");
+    element.value = " Al ";
+    for (const listener of listeners) listener();
+    assert.equal(element.validity, "");
+    stop();
+    assert.equal(listeners.size, 0);
+  } finally {
+    schema.dispose();
+  }
 });
