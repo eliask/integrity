@@ -12,3 +12,23 @@ url = "https://raw.githubusercontent.com/mozilla/supply-chain/main/audits.toml"
 
 [policy.text-policy-integrations]
 criteria = "safe-to-run"
+
+[[exemptions.idna_adapter]]
+version = "1.1.0"
+criteria = "safe-to-run"
+notes = "Selects idna's unicode-rs back end; 1.2.x, which the imported audits cover, pulls in ICU4X instead"
+
+[[exemptions.idna_mapping]]
+version = "1.1.0"
+criteria = "safe-to-run"
+notes = "UTS #46 mapping tables for that back end (hsivonen); data tables, no build script"
+
+[[exemptions.smallvec]]
+version = "1.16.7"
+criteria = "safe-to-run"
+notes = "Published by the smallvec GitHub team, not by mbrubeck whom Mozilla trusts; idna needs it"
+
+[[exemptions.unicode-joining-type]]
+version = "1.0.0"
+criteria = "safe-to-run"
+notes = "Joining_Type table for idna_mapping's bidi rule; it has a build script, the only unaudited one"

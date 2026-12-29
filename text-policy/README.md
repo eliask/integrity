@@ -64,7 +64,7 @@ Applications validate fields with Zod, Pydantic, serde or a form library, so giv
 
 - **JavaScript.** `tp.standardSchema(pinned, { maxInput })` is a Standard Schema, which TanStack Form takes as it is; Zod and Valibot take it inside an object through `zodTransform` and `valibotTransform`, and Hono's validator through either. [JavaScript](docs/recipes.md#javascript-zod-valibot-tanstack-form-and-hono)
 - **Python.** `Annotated[str, tp.TextPolicy(pinned, max_input=N)]` in a Pydantic model or a FastAPI body; called directly in a Django form's `clean_<field>`. [Python](docs/recipes.md#python-pydantic-fastapi-and-django)
-- **Rust.** `text_policy::field::Field`, with a serde newtype to copy, for serde_json and an axum `Json` extractor. [Rust](docs/recipes.md#rust-serde-and-axum)
+- **Rust.** `text_policy::field::Field`, with a serde newtype to copy, for serde_json or any framework that deserializes with serde. [Rust](docs/recipes.md#rust-serde)
 
 ## What is stable
 

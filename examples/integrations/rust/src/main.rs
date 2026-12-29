@@ -1,6 +1,6 @@
-//! Runs the shared field table through serde_json and an axum `Json` extractor, each with the
-//! serde helper over `text_policy::field`, and writes what each reported, normalized, one line per
-//! case, to OUT/rs-LIBRARY.jsonl, and the error one library shows for one case to OUT/rs-LIBRARY.txt.
+//! Runs the shared field table through serde_json with the serde helper over `text_policy::field`,
+//! and writes what it reported, normalized, one line per case, to OUT/rs-serde.jsonl, and the
+//! error it shows for one case to OUT/rs-serde.txt.
 //!
 //!     text-policy-integrations REPO OUT
 
@@ -8,16 +8,11 @@ use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode};
-use axum::routing::post;
-use axum::{Json, Router};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use text_policy::field::Field;
 use text_policy_integrations::{AccountName, Admitted, EmailAddress, FieldSpec, Tags};
-use tower::ServiceExt;
 
 /// The table's policy fields, in its order, read once.
 static FIELDS: OnceLock<Vec<Field>> = OnceLock::new();
@@ -66,42 +61,13 @@ impl<F, const MAX: usize> Output for Tags<F, MAX> {
     }
 }
 
-/// What one library reported for one case: the value, or the error's text as the library gives it.
+/// What serde_json reported for one case: the value, or the error's text.
 type Outcome = Result<Value, String>;
 
 fn with_serde<T: DeserializeOwned + Output>(body: &str) -> Outcome {
     serde_json::from_str::<Form<T>>(body)
         .map(|form| form.value.output())
         .map_err(|error| error.to_string())
-}
-
-async fn route<T: DeserializeOwned + Output>(Json(form): Json<Form<T>>) -> Json<Value> {
-    Json(json!({ "value": form.value.output() }))
-}
-
-fn with_axum<T: DeserializeOwned + Output + Send + 'static>(body: &str) -> Outcome {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .expect("runtime");
-    runtime.block_on(async {
-        let app = Router::new().route("/", post(route::<T>));
-        let request = Request::post("/")
-            .header("content-type", "application/json")
-            .body(Body::from(body.to_owned()))
-            .expect("request");
-        let response = app.oneshot(request).await.expect("infallible");
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), usize::MAX)
-            .await
-            .expect("body");
-        let text = String::from_utf8(bytes.to_vec()).expect("UTF-8 body");
-        if status == StatusCode::OK {
-            let parsed: Value = serde_json::from_str(&text).expect("JSON");
-            Ok(parsed["value"].clone())
-        } else {
-            Err(format!("HTTP {}\n{text}", status.as_u16()))
-        }
-    })
 }
 
 /// Run `$run::<T>` with the field type of `$name`: a policy field by its index, or the
@@ -208,48 +174,34 @@ fn main() {
         "the tags list takes the table's eighth policy field"
     );
 
-    for library in ["serde", "axum"] {
-        let mut lines = String::new();
-        let mut sample = String::new();
-        for case in cases.as_array().expect("cases") {
-            let name = case["field"].as_str().expect("field");
-            let input = match &case["input"] {
-                Value::Object(spec) => {
-                    Value::String(spec["repeat"].as_str().expect("repeat").repeat(
-                        usize::try_from(spec["times"].as_u64().expect("times")).expect("fits"),
-                    ))
-                }
-                other => other.clone(),
-            };
-            let body = json!({ "value": input }).to_string();
-            let outcome = match library {
-                "serde" => dispatch!(index_of(name), name, with_serde, &body),
-                _ => dispatch!(index_of(name), name, with_axum, &body),
-            };
-            let id = format!("{name}/{}", case["case"].as_str().expect("case"));
-            let line = match &outcome {
-                Ok(value) => json!({ "case": id, "outcome": "pass", "value": value }),
-                Err(shown) => {
-                    let text = match library {
-                        "serde" => without_position(shown),
-                        // axum answers 422 with its rejection's text: what it failed to do, then
-                        // the field's path and serde_json's message.
-                        _ => without_position(
-                            shown
-                                .split_once(": value: ")
-                                .map_or(shown.as_str(), |(_, rest)| rest),
-                        ),
-                    };
-                    json!({ "case": id, "outcome": "refuse", "errors": errors(text) })
-                }
-            };
-            lines.push_str(&line.to_string());
-            lines.push('\n');
-            if id == "display_name/bidi_override" {
-                sample = outcome.err().unwrap_or_default();
+    let mut lines = String::new();
+    let mut sample = String::new();
+    for case in cases.as_array().expect("cases") {
+        let name = case["field"].as_str().expect("field");
+        let input = match &case["input"] {
+            Value::Object(spec) => Value::String(
+                spec["repeat"]
+                    .as_str()
+                    .expect("repeat")
+                    .repeat(usize::try_from(spec["times"].as_u64().expect("times")).expect("fits")),
+            ),
+            other => other.clone(),
+        };
+        let body = json!({ "value": input }).to_string();
+        let outcome = dispatch!(index_of(name), name, with_serde, &body);
+        let id = format!("{name}/{}", case["case"].as_str().expect("case"));
+        let line = match &outcome {
+            Ok(value) => json!({ "case": id, "outcome": "pass", "value": value }),
+            Err(shown) => {
+                json!({ "case": id, "outcome": "refuse", "errors": errors(without_position(shown)) })
             }
+        };
+        lines.push_str(&line.to_string());
+        lines.push('\n');
+        if id == "display_name/bidi_override" {
+            sample = outcome.err().unwrap_or_default();
         }
-        fs::write(out.join(format!("rs-{library}.jsonl")), lines).expect("write");
-        fs::write(out.join(format!("rs-{library}.txt")), format!("{sample}\n")).expect("write");
     }
+    fs::write(out.join("rs-serde.jsonl"), lines).expect("write");
+    fs::write(out.join("rs-serde.txt"), format!("{sample}\n")).expect("write");
 }

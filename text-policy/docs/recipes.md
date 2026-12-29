@@ -368,7 +368,7 @@ class SignupForm(forms.Form):
 
 Django's own `strip=True` trims only what `str.strip()` calls whitespace, and keeps a zero width space or a byte-order mark, which the policy removes; with `required=True`, Django refuses an empty value in its own words before the policy sees it, while the policy's minimum covers empty and blank values alike.
 
-### Rust: serde and axum
+### Rust: serde
 
 `text_policy::field::Field::new(pinned, max_input_bytes)` reads the pin once, and `field.admit(value)` gives the accepted `String` or a `FieldError` that lists the problems and displays them one per line. text-policy depends on nothing, serde included, so the serde newtype `Admitted<F>`, about 40 lines, is in [examples/integrations/rust/src/lib.rs](../../examples/integrations/rust/src/lib.rs) for you to copy:
 
@@ -401,11 +401,11 @@ let refused = serde_json::from_str::<Signup>(r#"{"name": "invoice\u202egpj.exe"}
 1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1] at line 1 column 32
 ```
 
-An axum handler that takes `Json<Signup>` answers 422 with the same words: `Failed to deserialize the JSON body into the target type: name: 1:8 (bytes 7-10): contains a direction control ... [bidi-controls@1] at line 1 column 32`. A serde error is text alone, so a program reads the problems back from its lines; [`Tags`](../../examples/integrations/rust/src/lib.rs) shows a list whose items' problems start with their index.
+The same newtype works in any framework that deserializes requests with serde. A serde error is text alone, so a program reads the problems back from its lines; [`Tags`](../../examples/integrations/rust/src/lib.rs) shows a list whose items' problems start with their index.
 
 ### What each field needs
 
-Every configuration below ran through all nine libraries above: 366 cases over 23 fields, in Finnish, French, Chinese and Arabic, with paste debris, decomposed accents, CRLF, outer spaces, direction overrides, a Cyrillic letter in a Latin word, an emoji sequence, too long and empty values. All nine gave the same accepted text and the same problems, each at the same place. [The fields and the cases](../../examples/integrations/fields/cases.json)
+Every configuration below ran through all eight libraries above: 367 cases over 23 fields, in Finnish, French, Chinese, Arabic and Yoruba, with paste debris, decomposed accents, CRLF, outer spaces, direction overrides, a Cyrillic letter in a Latin word, an emoji sequence, too long and empty values. All eight gave the same accepted text and the same problems, each at the same place. [The fields and the cases](../../examples/integrations/fields/cases.json)
 
 - **Display name**: `label:any:graphemes=1..64`; `label:latin-text:graphemes=1..64` for Latin letters only. Required, in any writing system.
 - **Legal name**: `label:any:graphemes=1..256` with every repairing rule set to `reject` (`cr`, `hyphen-variants`, `latin-ligatures`, `non-nfc`, `outer-whitespace`, `paste-debris`, `soft-hyphens`, `space-variants`, `word-joiners`). A record must keep its exact spelling, so it tells the person what to fix instead: a decomposed `Rene\u{0301}e` is refused by `non-nfc`, not composed.
@@ -442,8 +442,8 @@ examples/integrations/run.sh
 ```
 
 ```text
-agreement: 366 cases (242 passes, 124 refusals) in 9 libraries (js-hono, js-tanstack, js-valibot, js-zod, py-django, py-fastapi, py-pydantic, rs-axum, rs-serde): the same in every library and as the table expects
-package ages: 15 pypi, 9 npm, 41 crates; all published by 2026-12-22
+agreement: 367 cases (243 passes, 124 refusals) in 8 libraries (js-hono, js-tanstack, js-valibot, js-zod, py-django, py-fastapi, py-pydantic, rs-serde): the same in every library and as the table expects
+package ages: 15 pypi, 9 npm, 21 crates; all published by 2026-12-22
 ```
 
 Each library's normalized report is in `target/integrations/results`, beside the error it shows for one refusal. The last line checks that every locked package, dependencies of dependencies included, was published at least seven days before the lockfiles were made.
