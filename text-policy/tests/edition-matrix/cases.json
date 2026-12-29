@@ -192,7 +192,7 @@
     },
     "label-any mvs-run": {
       "real": "refuse at candidate; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]",
-      "fixture": "refuse at candidate; repeated-spaces@1 1..5; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
+      "fixture": "refuse at candidate; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]"
     },
     "label-any mvs-alone": {
       "real": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]; blank@1 0..3",
@@ -224,7 +224,7 @@
     },
     "label-greek mvs-run": {
       "real": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]; repertoire 5..6 LATIN SMALL LETTER B",
-      "fixture": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; repeated-spaces@1 1..5; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]; repertoire 5..6 LATIN SMALL LETTER B"
+      "fixture": "refuse at candidate; repertoire 0..1 LATIN SMALL LETTER A; invisibles@1 2..5 MONGOLIAN VOWEL SEPARATOR [Cf,White_Space,Default_Ignorable_Code_Point]; repertoire 5..6 LATIN SMALL LETTER B"
     },
     "label-greek mvs-alone": {
       "real": "refuse at candidate; invisibles@1 0..3 MONGOLIAN VOWEL SEPARATOR [Cf,Default_Ignorable_Code_Point]; blank@1 0..3",

@@ -1899,9 +1899,10 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
                             continue;
                         }
                         let count = run.chars().count();
-                        if count >= 2 && run.chars().all(|c| c == '\u{3000}') {
+                        let plain = run.chars().all(|c| c == '\t' || is_line_end_space(c));
+                        if count >= 2 && plain && run.chars().all(|c| c == '\u{3000}') {
                             out.push('\u{3000}');
-                        } else if count >= 2 || run == "\t" {
+                        } else if (count >= 2 && plain) || run == "\t" {
                             out.push(' ');
                         } else {
                             out.push_str(&run);

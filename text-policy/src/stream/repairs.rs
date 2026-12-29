@@ -1357,23 +1357,32 @@ impl SpaceVariantsRepair {
 // 11. REPEATED_SPACES
 // ---------------------------------------------------------------------------------------------
 
-/// A run of two or more horizontal whitespace scalars becomes one space, or one ideographic space
-/// when the run holds nothing else. The run is held as its bounds and two facts, never its bytes,
-/// since its replacement does not depend on them.
-#[derive(Clone, Copy)]
+/// A run of two or more horizontal whitespace scalars, each U+0009 or a space separator other than
+/// U+1680, becomes one space, or one ideographic space when the run holds nothing else; any other
+/// run stays for the rules that refuse its scalars. The run is held as `RleWsBuffer` runs, charged
+/// to the storage cap, since a run that stays must be written back.
 pub(crate) struct RepeatedSpacesRepair {
-    /// `(start, end, last scalar, count, every scalar U+3000)`.
-    run: Option<(u64, u64, char, u64, bool)>,
+    buf: RleWsBuffer,
+    last: char,
+    count: u64,
+    repairable: bool,
+    ideographic: bool,
 }
 
 impl RepeatedSpacesRepair {
     pub(crate) const fn new() -> Self {
-        Self { run: None }
+        Self {
+            buf: RleWsBuffer::new(),
+            last: ' ',
+            count: 0,
+            repairable: true,
+            ideographic: true,
+        }
     }
 
     #[inline]
     pub(crate) const fn is_idle(&self) -> bool {
-        self.run.is_none()
+        self.buf.is_empty()
     }
 
     fn flush(
@@ -1381,14 +1390,24 @@ impl RepeatedSpacesRepair {
         acct: &mut Accounting<'_>,
         emit: &mut RepairSink<'_>,
     ) -> Result<(), Exhaustion> {
-        match self.run.take() {
-            None => Ok(()),
-            Some((start, _, last, 1, _)) => emit_keep_char(start, last, acct, emit),
-            Some((start, end, last, _, ideographic)) => {
-                let one = if ideographic { "\u{3000}" } else { " " };
-                emit_edit(start, end, Some(last), one, acct, emit)
-            }
+        if self.count >= 2 && self.repairable {
+            let one = if self.ideographic { "\u{3000}" } else { " " };
+            emit_edit(
+                self.buf.start,
+                self.buf.end,
+                Some(self.last),
+                one,
+                acct,
+                emit,
+            )?;
+            self.buf.clear(acct);
+        } else {
+            self.buf.flush_keep(acct, emit)?;
         }
+        self.count = 0;
+        self.repairable = true;
+        self.ideographic = true;
+        Ok(())
     }
 
     pub(crate) fn push_scalar(
@@ -1401,20 +1420,16 @@ impl RepeatedSpacesRepair {
         emit: &mut RepairSink<'_>,
     ) -> Result<(), Exhaustion> {
         if repeated_spaces_trigger(scalar, facts) {
-            let ideographic = scalar == '\u{3000}';
-            self.run = Some(match self.run {
-                None => (in_start, in_end, scalar, 1, ideographic),
-                Some((start, _, _, count, all)) => (
-                    start,
-                    in_end,
-                    scalar,
-                    count.saturating_add(1),
-                    all && ideographic,
-                ),
-            });
+            self.buf.push(scalar, in_start, in_end, acct)?;
+            self.last = scalar;
+            self.count = self.count.saturating_add(1);
+            self.repairable &= facts.is_line_end_space(scalar);
+            self.ideographic &= scalar == '\u{3000}';
             return Ok(());
         }
-        self.flush(acct, emit)?;
+        if !self.buf.is_empty() {
+            self.flush(acct, emit)?;
+        }
         emit_keep_char(in_start, scalar, acct, emit)
     }
 
@@ -1423,7 +1438,14 @@ impl RepeatedSpacesRepair {
         acct: &mut Accounting<'_>,
         emit: &mut RepairSink<'_>,
     ) -> Result<(), Exhaustion> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
         self.flush(acct, emit)
+    }
+
+    pub(crate) fn release(&mut self, acct: &mut Accounting<'_>) {
+        self.buf.clear(acct);
     }
 }
 
@@ -2352,6 +2374,7 @@ impl PrelimRepair {
             }
             Self::LineEndWhitespace(m) => m.release(acct),
             Self::OuterWhitespace(m) => m.release(acct),
+            Self::RepeatedSpaces(m) => m.release(acct),
             _ => {}
         }
     }

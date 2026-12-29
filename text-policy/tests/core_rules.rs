@@ -772,9 +772,19 @@ impl ReferenceField {
         } else if rule == RuleId::CONTROLS_EXCEPT_LF {
             independent_scalar_matches(input, |c| c == '\t')
         } else if rule == RuleId::REPEATED_SPACES {
+            // Only runs of tabs and space separators other than U+1680 are rewritten.
             independent_rule_matches(RuleId::REPEATED_SPACES, input)
                 .into_iter()
                 .map(|(r, _)| r)
+                .filter(|r| {
+                    input[r.clone()].chars().all(|c| {
+                        c == '\t'
+                            || (c != '\u{1680}'
+                                && Edition::U18.unicode().major_category(c)
+                                    == bounded_unicode::MajorCategory::Separator
+                                && !LINE_BREAKS.contains(&c))
+                    })
+                })
                 .collect()
         } else if rule == RuleId::PASTE_DEBRIS {
             independent_paste_debris_matches(input)
