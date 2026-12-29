@@ -198,48 +198,87 @@ impl fmt::Write for Sha256 {
 
 #[allow(clippy::indexing_slicing)] // All indices are compile-time constants within `[u32; 16]`, `[u32; 64]`, and `[u8; 64]`.
 fn compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
-    // Eight rounds per pass of the loop, each naming the working variables one place further
-    // round, so no variable moves: fully unrolled, the 64 rounds took 7.8 KB of the WebAssembly
-    // engines for no measurable gain over this.
-    let mut w = [0u32; 64];
+    // Sixteen rounds per pass over a 16-word schedule, each naming the working variables one
+    // place further round, so no variable moves: all 64 unrolled took 7.8 KB of the WebAssembly
+    // engines.
+    let mut w = [0u32; 16];
     let (chunks, _) = block.as_chunks::<4>();
     for (slot, chunk) in w.iter_mut().zip(chunks) {
         *slot = u32::from_be_bytes(*chunk);
     }
-    for t in 16..64 {
-        let s0 = w[t - 15].rotate_right(7) ^ w[t - 15].rotate_right(18) ^ (w[t - 15] >> 3);
-        let s1 = w[t - 2].rotate_right(17) ^ w[t - 2].rotate_right(19) ^ (w[t - 2] >> 10);
-        w[t] = w[t - 16]
-            .wrapping_add(s0)
-            .wrapping_add(w[t - 7])
-            .wrapping_add(s1);
-    }
 
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+    let (constants, _) = SHA256_K.as_chunks::<16>();
+    let [first, rest @ ..] = constants else {
+        return;
+    };
     macro_rules! round {
-        ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $t:expr) => {{
+        ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $k:expr, $w:expr) => {{
             let s1 = $e.rotate_right(6) ^ $e.rotate_right(11) ^ $e.rotate_right(25);
             let ch = ($e & $f) ^ ((!$e) & $g);
             let temp1 = $h
                 .wrapping_add(s1)
                 .wrapping_add(ch)
-                .wrapping_add(SHA256_K[$t])
-                .wrapping_add(w[$t]);
+                .wrapping_add($k)
+                .wrapping_add($w);
             let s0 = $a.rotate_right(2) ^ $a.rotate_right(13) ^ $a.rotate_right(22);
             let maj = ($a & $b) ^ ($a & $c) ^ ($b & $c);
             $d = $d.wrapping_add(temp1);
             $h = temp1.wrapping_add(s0.wrapping_add(maj));
         }};
     }
-    for t in (0..64).step_by(8) {
-        round!(a, b, c, d, e, f, g, h, t);
-        round!(h, a, b, c, d, e, f, g, t + 1);
-        round!(g, h, a, b, c, d, e, f, t + 2);
-        round!(f, g, h, a, b, c, d, e, t + 3);
-        round!(e, f, g, h, a, b, c, d, t + 4);
-        round!(d, e, f, g, h, a, b, c, t + 5);
-        round!(c, d, e, f, g, h, a, b, t + 6);
-        round!(b, c, d, e, f, g, h, a, t + 7);
+    macro_rules! r16 {
+        ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $i:expr) => {
+            round!($a, $b, $c, $d, $e, $f, $g, $h, first[$i], w[$i])
+        };
+    }
+    r16!(a, b, c, d, e, f, g, h, 0);
+    r16!(h, a, b, c, d, e, f, g, 1);
+    r16!(g, h, a, b, c, d, e, f, 2);
+    r16!(f, g, h, a, b, c, d, e, 3);
+    r16!(e, f, g, h, a, b, c, d, 4);
+    r16!(d, e, f, g, h, a, b, c, 5);
+    r16!(c, d, e, f, g, h, a, b, 6);
+    r16!(b, c, d, e, f, g, h, a, 7);
+    r16!(a, b, c, d, e, f, g, h, 8);
+    r16!(h, a, b, c, d, e, f, g, 9);
+    r16!(g, h, a, b, c, d, e, f, 10);
+    r16!(f, g, h, a, b, c, d, e, 11);
+    r16!(e, f, g, h, a, b, c, d, 12);
+    r16!(d, e, f, g, h, a, b, c, 13);
+    r16!(c, d, e, f, g, h, a, b, 14);
+    r16!(b, c, d, e, f, g, h, a, 15);
+    for k in rest {
+        // Word t takes the slot of word t - 16.
+        macro_rules! r_ext {
+            ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $i:expr) => {{
+                let w15 = w[($i + 1) & 15];
+                let w2 = w[($i + 14) & 15];
+                let s0 = w15.rotate_right(7) ^ w15.rotate_right(18) ^ (w15 >> 3);
+                let s1 = w2.rotate_right(17) ^ w2.rotate_right(19) ^ (w2 >> 10);
+                w[$i] = w[$i]
+                    .wrapping_add(s0)
+                    .wrapping_add(w[($i + 9) & 15])
+                    .wrapping_add(s1);
+                round!($a, $b, $c, $d, $e, $f, $g, $h, k[$i], w[$i]);
+            }};
+        }
+        r_ext!(a, b, c, d, e, f, g, h, 0);
+        r_ext!(h, a, b, c, d, e, f, g, 1);
+        r_ext!(g, h, a, b, c, d, e, f, 2);
+        r_ext!(f, g, h, a, b, c, d, e, 3);
+        r_ext!(e, f, g, h, a, b, c, d, 4);
+        r_ext!(d, e, f, g, h, a, b, c, 5);
+        r_ext!(c, d, e, f, g, h, a, b, 6);
+        r_ext!(b, c, d, e, f, g, h, a, 7);
+        r_ext!(a, b, c, d, e, f, g, h, 8);
+        r_ext!(h, a, b, c, d, e, f, g, 9);
+        r_ext!(g, h, a, b, c, d, e, f, 10);
+        r_ext!(f, g, h, a, b, c, d, e, 11);
+        r_ext!(e, f, g, h, a, b, c, d, 12);
+        r_ext!(d, e, f, g, h, a, b, c, 13);
+        r_ext!(c, d, e, f, g, h, a, b, 14);
+        r_ext!(b, c, d, e, f, g, h, a, 15);
     }
 
     let [s0, s1, s2, s3, s4, s5, s6, s7] = *state;
