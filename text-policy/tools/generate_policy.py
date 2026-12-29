@@ -1102,9 +1102,9 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         return None
 
     def build_base_and_kills():
-        # RuleId::ALL bit indices 0..34, plus:
-        # 34 = KILL_REVIEW_MODE_BIT, 35 = KILL_RESTRICTED_MARKS_BIT, 36 = KILL_MIXED_SCRIPT_BIT.
-        kill_bits = 37
+        # RuleId::ALL bit indices 0..35, plus:
+        # 35 = KILL_REVIEW_MODE_BIT, 36 = KILL_RESTRICTED_MARKS_BIT, 37 = KILL_MIXED_SCRIPT_BIT.
+        kill_bits = 38
         raw0 = bytearray(65536)
         raw1 = bytearray(65536)
         kills = [{} for _ in range(kill_bits)]
@@ -1129,7 +1129,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                 # The skim refuses a space or tab before LF under line-end-whitespace, so that
                 # rule leaves a tab boring; the rules that match a tab, or a run or edge it starts,
                 # do not.
-                for b in (5, 7, 22, 23, 26, 34):
+                for b in (5, 7, 22, 23, 26, 35):
                     add_kill(b, cp)
                 continue
 
@@ -1221,7 +1221,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
             raw1[cp] = b1
 
             if b0 != 0 and b1 == 0:
-                add_kill(36, cp)  # KILL_MIXED_SCRIPT_BIT
+                add_kill(37, cp)  # KILL_MIXED_SCRIPT_BIT
 
             # Stateless rule hits
             if m & cc_bit:
@@ -1232,7 +1232,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                         add_kill(6, cp)  # CONTROLS_EXCEPT_TAB_LF
                 if cp not in (0x09, 0x0A):
                     add_kill(31, cp)  # SOURCE_CONTROLS
-                add_kill(34, cp)  # KILL_REVIEW_MODE_BIT
+                add_kill(35, cp)  # KILL_REVIEW_MODE_BIT
             if cp == 0x0D:
                 add_kill(6, cp)   # CONTROLS_EXCEPT_TAB_LF
                 add_kill(14, cp)  # CR
@@ -1262,18 +1262,20 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
             # Stateful cold triggers & review mode
             if cp in (0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029):
                 add_kill(15, cp)  # LINE_BREAKS
-                add_kill(34, cp)  # KILL_REVIEW_MODE_BIT
+                add_kill(35, cp)  # KILL_REVIEW_MODE_BIT
             if compat_notes[cp]:
-                add_kill(34, cp)  # KILL_REVIEW_MODE_BIT
+                add_kill(35, cp)  # KILL_REVIEW_MODE_BIT
             if m & tag_bit:
                 add_kill(0, cp)   # TAG_PAYLOADS
             if cp == 0x2800:
                 add_kill(27, cp)  # BLANK_SUBSTITUTES
                 add_kill(26, cp)  # BLANK
-            if cp in (0x2028, 0x2029, 0x1680, 0x3000):
+            if cp in (0x2028, 0x2029, 0x1680):
                 add_kill(20, cp)  # NONSTANDARD_SEPARATORS
-            if cp in (0x00A0, 0x202F, 0x205F, 0x3000) or 0x2000 <= cp <= 0x200A:
+            if cp in (0x00A0, 0x202F, 0x205F) or 0x2000 <= cp <= 0x200A:
                 add_kill(18, cp)  # SPACE_VARIANTS
+            if cp == 0x3000:
+                add_kill(34, cp)  # IDEOGRAPHIC_SPACE
             if cp in APOSTROPHE_ACCENTS:
                 add_kill(33, cp)  # APOSTROPHE_VARIANTS
             if cp == 0x2060:
@@ -1299,7 +1301,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
             if marks[cp]:
                 if cp == 0x20E3:
                     add_kill(1, cp)   # EMOJI
-                add_kill(35, cp)      # KILL_RESTRICTED_MARKS_BIT
+                add_kill(36, cp)      # KILL_RESTRICTED_MARKS_BIT
             else:
                 if nfd_marks[cp] > 3:
                     add_kill(25, cp)  # EXCESSIVE_MARKS
@@ -1314,7 +1316,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_ms, check_exc_marks, check_det_marks, check_nfc, check_styled,
         check_ligs, check_ctrl_no_lf, check_src_ctrl, check_cr, check_lf,
         check_ws_rules, check_inv, check_debris, check_dir, check_soft,
-        check_hyph, check_wj, check_sp_var, check_nonstd, check_blank_sub,
+        check_hyph, check_wj, check_sp_var, check_nonstd, check_ideo, check_blank_sub,
         check_emoji, check_repl, check_pua, check_apos, review_mode, tab_ok,
     ):
         raw = bytearray(65536)
@@ -1348,8 +1350,9 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                 or cp == 0xFFFC
                 or (check_repl and cp == 0xFFFD)
                 or (check_blank_sub and cp == 0x2800)
-                or (check_nonstd and cp in (0x2028, 0x2029, 0x1680, 0x3000))
-                or (check_sp_var and (cp in (0x00A0, 0x202F, 0x205F, 0x3000) or 0x2000 <= cp <= 0x200A))
+                or (check_nonstd and cp in (0x2028, 0x2029, 0x1680))
+                or (check_sp_var and (cp in (0x00A0, 0x202F, 0x205F) or 0x2000 <= cp <= 0x200A))
+                or (check_ideo and cp == 0x3000)
                 or (check_ws_rules and ((m & ws_bit) or mc == 6))
             ):
                 continue
@@ -1468,7 +1471,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_styled=False, check_ligs=False, check_ctrl_no_lf=True, check_src_ctrl=False,
         check_cr=True, check_lf=False, check_ws_rules=True, check_inv=True, check_debris=True,
         check_dir=False, check_soft=False, check_hyph=False, check_wj=False, check_sp_var=False,
-        check_nonstd=True, check_blank_sub=False, check_emoji=False, check_repl=True,
+        check_nonstd=True, check_ideo=True, check_blank_sub=False, check_emoji=False, check_repl=True,
         check_pua=True, check_apos=False, review_mode=False, tab_ok=True,
     )
     # label
@@ -1477,7 +1480,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_styled=True, check_ligs=True, check_ctrl_no_lf=True, check_src_ctrl=False,
         check_cr=True, check_lf=True, check_ws_rules=True, check_inv=True, check_debris=True,
         check_dir=True, check_soft=True, check_hyph=True, check_wj=True, check_sp_var=True,
-        check_nonstd=True, check_blank_sub=True, check_emoji=False, check_repl=True,
+        check_nonstd=True, check_ideo=True, check_blank_sub=True, check_emoji=False, check_repl=True,
         check_pua=True, check_apos=True, review_mode=False, tab_ok=False,
     )
     # source
@@ -1486,7 +1489,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_styled=False, check_ligs=False, check_ctrl_no_lf=False, check_src_ctrl=True,
         check_cr=False, check_lf=False, check_ws_rules=False, check_inv=True, check_debris=False,
         check_dir=True, check_soft=True, check_hyph=False, check_wj=True, check_sp_var=False,
-        check_nonstd=True, check_blank_sub=True, check_emoji=False, check_repl=False,
+        check_nonstd=True, check_ideo=True, check_blank_sub=True, check_emoji=False, check_repl=False,
         check_pua=False, check_apos=False, review_mode=False, tab_ok=True,
     )
     # review
@@ -1495,7 +1498,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_styled=True, check_ligs=False, check_ctrl_no_lf=False, check_src_ctrl=False,
         check_cr=True, check_lf=False, check_ws_rules=True, check_inv=True, check_debris=True,
         check_dir=True, check_soft=True, check_hyph=True, check_wj=True, check_sp_var=True,
-        check_nonstd=True, check_blank_sub=True, check_emoji=True, check_repl=True,
+        check_nonstd=True, check_ideo=True, check_blank_sub=True, check_emoji=True, check_repl=True,
         check_pua=True, check_apos=False, review_mode=True, tab_ok=False,
     )
 

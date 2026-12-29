@@ -137,8 +137,8 @@ impl RuleMachine for ExcessiveMarksMachine {
 enum MarkAttachState {
     Detached,
     Attached,
-    /// After U+00A0 NO-BREAK SPACE, on which The Unicode Standard shows a combining mark alone
-    /// (section 2.11.4): its combining marks attach, any other extender does not.
+    /// Directly after U+00A0 NO-BREAK SPACE, on which The Unicode Standard shows a combining mark
+    /// alone (section 2.11.4): its combining marks attach, any other extender does not.
     MarksOnly,
     KeycapBase {
         is_digit: bool,
@@ -264,6 +264,9 @@ impl RuleMachine for DetachedMarksMachine {
         if !self.awake {
             self.prev_scalar = ctx.prev_non_format_extender;
             self.state = match self.prev_scalar {
+                // A mark takes U+00A0 as its base only directly after it, as `space-variants`,
+                // `outer-whitespace` and `repeated-spaces` keep U+00A0 only there.
+                Some('\u{00A0}') if ctx.prev != Some('\u{00A0}') => MarkAttachState::Detached,
                 Some(prev) => attach_state_after_base(edition, prev),
                 None => MarkAttachState::Detached,
             };

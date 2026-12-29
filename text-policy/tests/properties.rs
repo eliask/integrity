@@ -694,17 +694,21 @@ fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
 }
 
 /// The repair passes in `core-1.md` "Repair priority" order.
-const REPAIR_ORDER: [RuleId; 11] = [
+const REPAIR_ORDER: [RuleId; 15] = [
     RuleId::CR,
     RuleId::CONTROLS_EXCEPT_LF,
     RuleId::SOFT_HYPHENS,
     RuleId::DIRECTION_MARKS,
     RuleId::PASTE_DEBRIS,
+    RuleId::WORD_JOINERS,
     RuleId::SPACE_VARIANTS,
+    RuleId::IDEOGRAPHIC_SPACE,
     RuleId::HYPHEN_VARIANTS,
     RuleId::LINE_END_WHITESPACE,
     RuleId::OUTER_WHITESPACE,
     RuleId::REPEATED_SPACES,
+    RuleId::LATIN_LIGATURES,
+    RuleId::APOSTROPHE_VARIANTS,
     RuleId::NON_NFC,
 ];
 
@@ -1749,9 +1753,9 @@ fn substitute_declared_spellings(
                     out.push(ch);
                 }
             }
-            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' if folds => {
-                out.push(' ')
-            }
+            // U+00A0 is decided below, after the deletions, since one before a combining mark is
+            // that mark's base and stays.
+            '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' if folds => out.push(' '),
             '\u{2010}' | '\u{2011}' if folds => out.push('-'),
             // A direction mark or soft hyphen whose nearest scalar before it, past U+200B and
             // U+2060, is the same scalar is the empty spelling.
@@ -1759,6 +1763,19 @@ fn substitute_declared_spellings(
                 if body[..i].iter().rev().find(|&&c| !in_run(c)) == Some(&ch) => {}
             other => out.push(other),
         }
+    }
+    if folds {
+        let kept: Vec<char> = out.chars().collect();
+        out = kept
+            .iter()
+            .enumerate()
+            .map(|(i, &ch)| {
+                let base = kept
+                    .get(i + 1)
+                    .is_some_and(|&next| Edition::U18.unicode().is_mark(next));
+                if ch == '\u{00A0}' && !base { ' ' } else { ch }
+            })
+            .collect();
     }
     Ok(out)
 }
@@ -1841,6 +1858,9 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
             }
         }
         PresetId::LABEL => {
+            // Every U+00A0 left is a combining mark's base, which is neither edge whitespace nor
+            // part of a run.
+            let is_line_end_space = |ch: char| ch != '\u{00A0}' && is_line_end_space(ch);
             // Strip maximal initial run of edge whitespace (CR/LF break tokens, TAB, and Zs except U+1680).
             while let Some(first) = segments.first_mut() {
                 match first {
@@ -1884,9 +1904,10 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
             // A tab is one space, and an interior run of two or more horizontal whitespace
             // scalars is one space, or one U+3000 when the run is U+3000 alone.
             let horizontal = |ch: char| {
-                Edition::U18
-                    .classes(ch)
-                    .contains(text_policy::Class::WhiteSpace)
+                ch != '\u{00A0}'
+                    && Edition::U18
+                        .classes(ch)
+                        .contains(text_policy::Class::WhiteSpace)
                     && !is_hard_break_scalar(ch)
             };
             for seg in &mut segments {
@@ -2778,8 +2799,8 @@ fn edition_stability_and_manifest_identity() -> TestResult {
         }
     }
 
-    // Without a governing separator rule, U+3000 is refused by repertoire; with
-    // nonstandard-separators it is delegated to that rule. Algorithmic Hangul composition stays
+    // Without a governing rule, U+3000 is refused by repertoire; with ideographic-space it is
+    // delegated to that rule. Algorithmic Hangul composition stays
     // in east-asian-text.
     let cjk_profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT.into()))
@@ -2797,17 +2818,17 @@ fn edition_stability_and_manifest_identity() -> TestResult {
     }
     let cjk_with_sep = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::packs(PackId::EAST_ASIAN_TEXT.into()))
-        .action(RuleId::NONSTANDARD_SEPARATORS, Action::Reject)
+        .action(RuleId::IDEOGRAPHIC_SPACE, Action::Reject)
         .build()
         .map_err(|e| format!("{e:?}"))?;
     assert!(accepted(&cjk_with_sep, "漢\u{3000}!")?.is_some());
     match admit(&cjk_with_sep, "!\u{3000}!")? {
         Admission::Refuse(refused) => {
-            assert_eq!(witnesses(&refused), ["nonstandard-separators@1 E[1,4)"]);
+            assert_eq!(witnesses(&refused), ["ideographic-space@1 E[1,4)"]);
         }
         other @ Admission::Pass(_) => {
             return Err(format!(
-                "nonstandard-separators accepted U+3000 between ASCII: {other:?}"
+                "ideographic-space accepted U+3000 between ASCII: {other:?}"
             ));
         }
     }
@@ -3097,5 +3118,111 @@ fn paste_debris_contextual_zwsp_exhaustive_debris_interaction() -> TestResult {
         }
     }
 
+    Ok(())
+}
+
+/// Every string of up to `max_len` scalars of `alphabet`, the empty string first.
+fn strings_over(alphabet: &[char], max_len: usize) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut last = vec![String::new()];
+    for _ in 0..max_len {
+        let mut next = Vec::with_capacity(last.len() * alphabet.len());
+        for prefix in &last {
+            for &c in alphabet {
+                let mut s = prefix.clone();
+                s.push(c);
+                next.push(s);
+            }
+        }
+        all.extend(next.iter().cloned());
+        last = next;
+    }
+    all
+}
+
+/// Whether `input` has a tab or a soft hyphen directly before a zero-width non-joiner. Replacing
+/// the tab or deleting the soft hyphen merges the non-joiner into the cluster before it, which
+/// the structural check refuses for every repair; the policy without that repair accepts the text
+/// only because `paste-debris` deletes the stray non-joiner in a later pass.
+fn control_before_non_joiner(input: &str) -> bool {
+    input.contains("\t\u{200C}") || input.contains("\u{00AD}\u{200C}")
+}
+
+/// Whether `refused` holds anything other than `rule`'s own refusal of what it does not repair
+/// (`controls-except-lf` repairs a tab and refuses the other controls).
+fn refused_beyond_own_rule(refused: &Refused, rule: RuleId) -> bool {
+    refused.violations().iter().any(|violation| {
+        !(violation.at() == CheckPoint::Candidate
+            && matches!(violation.reason(), Reason::Rule { id, .. } if *id == rule))
+    })
+}
+
+/// A repair must not turn text the policy otherwise accepts into text it refuses. For each preset
+/// and each rule it repairs, whatever the preset with that rule permitted accepts, the preset
+/// accepts too: a repair that rewrote or deleted the base a following mark attaches to, or made a
+/// run, an edge or a word that another selected rule refuses, would fail here. For each other
+/// repairable rule added to a preset, the repaired text must pass the preset's rules; there a
+/// structural refusal is the repair declining an edit that would move a grapheme boundary, as
+/// trimming a space that carries a mark does in `source`, which refuses no detached mark. The
+/// alphabet holds the bases, marks, spaces and invisibles the repairs touch.
+#[test]
+fn a_repair_never_turns_accepted_text_into_refused_text() -> TestResult {
+    let alphabet = [
+        'a', '\u{0431}', '\u{6771}', ' ', '\t', '\n', '\r', '\u{00A0}', '\u{2009}', '\u{3000}',
+        '\u{0301}', '\u{0C3E}', '\u{2010}', '\u{FB01}', '\u{00B4}', '\u{00AD}', '\u{200B}',
+        '\u{2060}', '\u{200C}', '\u{2028}',
+    ];
+    let inputs = strings_over(&alphabet, 3);
+    let repairable: Vec<RuleId> = RuleId::ALL
+        .iter()
+        .copied()
+        .filter(|rule| rule.repair_impact().is_some())
+        .collect();
+    assert_eq!(repairable.len(), 15);
+    let build = |preset: PresetId, rule: RuleId, action: Action| {
+        PolicyBuilder::new(Edition::U18)
+            .preset(preset)
+            .repertoire(Repertoire::unrestricted())
+            .action(rule, action)
+            .build()
+            .map_err(|e| format!("{preset} {rule}={action:?}: {e:?}"))
+    };
+    let mut failures = Vec::new();
+    let mut checked = 0usize;
+    for &preset in PresetId::ALL {
+        for &rule in &repairable {
+            let own = preset.expansion().contains(&(rule, Action::Repair));
+            let without = build(preset, rule, Action::Permit)?;
+            let with = build(preset, rule, Action::Repair)?;
+            let mut shown = 0;
+            for input in &inputs {
+                if accepted(&without, input.as_str())?.is_none() {
+                    continue;
+                }
+                checked += 1;
+                let Admission::Refuse(refused) = admit(&with, input.as_str())? else {
+                    continue;
+                };
+                let failed = match refused.at() {
+                    CheckPoint::Repair(_) => own && !control_before_non_joiner(input),
+                    _ => refused_beyond_own_rule(&refused, rule),
+                };
+                if failed && shown < 3 {
+                    shown += 1;
+                    failures.push(format!(
+                        "{preset} repairing {rule}: {input:?}: {:?}",
+                        refused.violations()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "a repair refused text the policy accepts without it:\n{}",
+        failures.join("\n")
+    );
+    // Enough accepted inputs for the property to bite.
+    assert!(checked > 100_000, "only {checked} accepted inputs checked");
     Ok(())
 }

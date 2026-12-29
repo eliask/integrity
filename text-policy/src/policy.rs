@@ -321,6 +321,7 @@ const PROSE_RULES: &[(RuleId, Action)] = &[
     (RuleId::CR, Action::Repair),
     (RuleId::DETACHED_MARKS, Action::Reject),
     (RuleId::EXCESSIVE_MARKS, Action::Reject),
+    (RuleId::IDEOGRAPHIC_SPACE, Action::Reject),
     (RuleId::INVISIBLES, Action::Reject),
     (RuleId::LINE_END_WHITESPACE, Action::Repair),
     (RuleId::NON_NFC, Action::Repair),
@@ -344,6 +345,7 @@ const LABEL_RULES: &[(RuleId, Action)] = &[
     (RuleId::DIRECTION_MARKS, Action::Reject),
     (RuleId::EXCESSIVE_MARKS, Action::Reject),
     (RuleId::HYPHEN_VARIANTS, Action::Repair),
+    (RuleId::IDEOGRAPHIC_SPACE, Action::Repair),
     (RuleId::INVISIBLES, Action::Reject),
     (RuleId::LATIN_LIGATURES, Action::Repair),
     (RuleId::LINE_BREAKS, Action::Reject),
@@ -372,6 +374,7 @@ const SOURCE_RULES: &[(RuleId, Action)] = &[
     (RuleId::BIDI_CONTROLS, Action::Reject),
     (RuleId::BLANK_SUBSTITUTES, Action::Reject),
     (RuleId::DIRECTION_MARKS, Action::Reject),
+    (RuleId::IDEOGRAPHIC_SPACE, Action::Reject),
     (RuleId::INVISIBLES, Action::Reject),
     (RuleId::NONSTANDARD_SEPARATORS, Action::Reject),
     (RuleId::OBJECT_REPLACEMENTS, Action::Reject),
@@ -663,13 +666,13 @@ impl PolicyBuilder {
 }
 
 #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
-const STATIC_PINNED_LABEL: &str = "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:13f8744f98c8393e";
+const STATIC_PINNED_LABEL: &str = "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:349d41ff3bf05509";
 
 #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
-const STATIC_PINNED_PROSE: &str = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:47bae104efd7816b";
+const STATIC_PINNED_PROSE: &str = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:6babce6e23b24eac";
 
 #[cfg(all(feature = "edition-u18", feature = "emoji-data", feature = "ivd-data"))]
-const STATIC_PINNED_SOURCE: &str = "tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:615a6fa49f0d92d9";
+const STATIC_PINNED_SOURCE: &str = "tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:4d02b464eb7a07f4";
 
 /// An immutable, compiled policy. Its pinned `tp1:` string ([`Policy::as_str`]) is the whole
 /// policy: two policies are equal when their strings are equal.

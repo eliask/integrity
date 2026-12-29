@@ -44,7 +44,7 @@ const OUTER_WHITESPACE: &[char] = &[
     '\u{3000}',
 ];
 
-const ALL_REPAIRS: [RuleId; 14] = [
+const ALL_REPAIRS: [RuleId; 15] = [
     RuleId::CR,
     RuleId::CONTROLS_EXCEPT_LF,
     RuleId::SOFT_HYPHENS,
@@ -52,6 +52,7 @@ const ALL_REPAIRS: [RuleId; 14] = [
     RuleId::PASTE_DEBRIS,
     RuleId::WORD_JOINERS,
     RuleId::SPACE_VARIANTS,
+    RuleId::IDEOGRAPHIC_SPACE,
     RuleId::HYPHEN_VARIANTS,
     RuleId::LINE_END_WHITESPACE,
     RuleId::OUTER_WHITESPACE,
@@ -284,6 +285,10 @@ fn line_end_marks_conflict(input: &str) -> bool {
         else {
             return false;
         };
+        // A U+00A0 directly before a combining mark is the mark's base, not whitespace.
+        if is_mark_base(body, last.start + at) {
+            return false;
+        }
         let end = last.start + at + scalar.len_utf8();
         if end == body.len() {
             return false;
@@ -386,22 +391,53 @@ fn independent_scalar_matches(input: &str, pred: impl Fn(char) -> bool) -> Vec<R
         .collect()
 }
 
-/// The width spaces, and each U+3000 that `nonstandard-separators` reports outside CJK text.
+/// Whether the scalar at byte `at` of `input` is a U+00A0 directly before a combining mark: that
+/// mark's base, which no whitespace rule rewrites.
+fn is_mark_base(input: &str, at: usize) -> bool {
+    input[at..].starts_with('\u{00A0}')
+        && input[at + 2..]
+            .chars()
+            .next()
+            .is_some_and(|next| Edition::U18.unicode().is_mark(next))
+}
+
+/// The width spaces, and each U+00A0 that is no combining mark's base.
 fn independent_space_variants(input: &str) -> Vec<Range<usize>> {
-    let mut spans = independent_scalar_matches(input, |c| {
-        matches!(
-            c,
-            '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
-        )
-    });
-    spans.extend(
-        inspected_matches(RuleId::NONSTANDARD_SEPARATORS, input)
-            .into_iter()
-            .filter(|(_, kind)| *kind == MatchKind::IdeographicSpaceContext)
-            .map(|(span, _)| span),
-    );
-    spans.sort_by_key(|span| span.start);
-    spans
+    input
+        .char_indices()
+        .filter(|&(at, c)| {
+            matches!(
+                c,
+                '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}'
+            ) && !is_mark_base(input, at)
+        })
+        .map(|(at, c)| at..at + c.len_utf8())
+        .collect()
+}
+
+/// Each U+3000 that `ideographic-space` reports outside CJK text.
+fn independent_ideographic_spaces(input: &str) -> Vec<Range<usize>> {
+    inspected_matches(RuleId::IDEOGRAPHIC_SPACE, input)
+        .into_iter()
+        .map(|(span, _)| span)
+        .collect()
+}
+
+/// The initial and final runs of edge whitespace; a U+00A0 directly before a combining mark ends
+/// the initial run.
+fn independent_outer_whitespace(input: &str) -> Vec<Range<usize>> {
+    let white_space = |c| OUTER_WHITESPACE.contains(&c);
+    let mut start = input.len() - input.trim_start_matches(white_space).len();
+    if let Some((at, _)) = input[..start].char_indices().last()
+        && is_mark_base(input, at)
+    {
+        start = at;
+    }
+    let end = input.trim_end_matches(white_space).len().max(start);
+    [0..start, end..input.len()]
+        .into_iter()
+        .filter(|r| !r.is_empty())
+        .collect()
 }
 
 /// Each U+00B4 or U+1FFD between two letters: the scalar after it is a letter, and so is the
@@ -493,6 +529,12 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             })
             .collect();
     }
+    if rule == RuleId::IDEOGRAPHIC_SPACE {
+        return independent_ideographic_spaces(input)
+            .into_iter()
+            .map(|r| (r, MatchKind::IdeographicSpaceContext))
+            .collect();
+    }
     if rule == RuleId::HYPHEN_VARIANTS {
         return scalar_findings(|c| matches!(c, '\u{2010}' | '\u{2011}'));
     }
@@ -515,23 +557,21 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
             .collect();
     }
     if rule == RuleId::OUTER_WHITESPACE {
-        let white_space = |c| OUTER_WHITESPACE.contains(&c);
-        let start = input.len() - input.trim_start_matches(white_space).len();
-        let end = input.trim_end_matches(white_space).len().max(start);
-        return [0..start, end..input.len()]
+        return independent_outer_whitespace(input)
             .into_iter()
-            .filter(|r| !r.is_empty())
             .map(|r| (r, MatchKind::OuterWhitespace))
             .collect();
     }
     if rule == RuleId::REPEATED_SPACES {
+        // A U+00A0 that is a combining mark's base belongs to no run.
+        let in_run = |at: usize, c: char| HORIZONTAL.contains(&c) && !is_mark_base(input, at);
         let scalars: Vec<_> = input.char_indices().collect();
         return scalars
-            .chunk_by(|&(_, a), &(_, b)| HORIZONTAL.contains(&a) == HORIZONTAL.contains(&b))
+            .chunk_by(|&(a_at, a), &(b_at, b)| in_run(a_at, a) == in_run(b_at, b))
             .filter_map(|run| {
                 let &(start, first) = run.first()?;
                 let &(last, scalar) = run.last()?;
-                (run.len() >= 2 && HORIZONTAL.contains(&first))
+                (run.len() >= 2 && in_run(start, first))
                     .then_some((start..last + scalar.len_utf8(), MatchKind::RepeatedSpaces))
             })
             .collect();
@@ -792,6 +832,8 @@ impl ReferenceField {
             independent_scalar_matches(input, |c| matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}'))
         } else if rule == RuleId::SPACE_VARIANTS {
             independent_space_variants(input)
+        } else if rule == RuleId::IDEOGRAPHIC_SPACE {
+            independent_ideographic_spaces(input)
         } else if rule == RuleId::HYPHEN_VARIANTS {
             independent_scalar_matches(input, |c| matches!(c, '\u{2010}' | '\u{2011}'))
         } else if rule == RuleId::SOFT_HYPHENS {
@@ -799,13 +841,7 @@ impl ReferenceField {
         } else if rule == RuleId::LINE_END_WHITESPACE {
             independent_line_ends(input)
         } else if rule == RuleId::OUTER_WHITESPACE {
-            let white_space = |c| OUTER_WHITESPACE.contains(&c);
-            let start = input.len() - input.trim_start_matches(white_space).len();
-            let end = input.trim_end_matches(white_space).len().max(start);
-            [0..start, end..input.len()]
-                .into_iter()
-                .filter(|r| !r.is_empty())
-                .collect()
+            independent_outer_whitespace(input)
         } else {
             panic!("unexpected repair rule: {rule}");
         };
@@ -823,7 +859,10 @@ impl ReferenceField {
         for edit_span in &edits {
             let replacement = if rule == RuleId::CR {
                 "\n".to_owned()
-            } else if rule == RuleId::SPACE_VARIANTS || rule == RuleId::CONTROLS_EXCEPT_LF {
+            } else if rule == RuleId::SPACE_VARIANTS
+                || rule == RuleId::IDEOGRAPHIC_SPACE
+                || rule == RuleId::CONTROLS_EXCEPT_LF
+            {
                 " ".to_owned()
             } else if rule == RuleId::REPEATED_SPACES {
                 if input[edit_span.clone()].chars().all(|c| c == '\u{3000}') {
@@ -903,6 +942,7 @@ fn reference_admit(policy: &Policy, input: &str) -> RefOutcome {
         RuleId::SOFT_HYPHENS,
         RuleId::PASTE_DEBRIS,
         RuleId::SPACE_VARIANTS,
+        RuleId::IDEOGRAPHIC_SPACE,
         RuleId::HYPHEN_VARIANTS,
         RuleId::LINE_END_WHITESPACE,
         RuleId::OUTER_WHITESPACE,
@@ -2811,9 +2851,10 @@ fn controls_except_lf_refuses_tab_cr_and_all_cc_except_lf() {
 }
 
 #[test]
-fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions() {
+fn nonstandard_separators_checks_ogham_contexts() {
     let profile = eval_unrestricted_reject(RuleId::NONSTANDARD_SEPARATORS);
 
+    // U+3000 is ideographic-space's: nonstandard-separators passes it anywhere.
     for ok in [
         "",
         "plain ascii",
@@ -2822,30 +2863,8 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         "a\u{1680}ᚂ",
         "ᚁ\u{0301}\u{1680}a",
         "ᚁ\u{1680}\u{1680}ᚂ",
-        "東\u{3000}京",
-        "𠮷\u{3000}田",
-        "〇\u{3000}x",
-        "x\u{3000}〇",
-        "、\u{3000}x",
-        "x\u{3000}。",
-        "か\u{3099}\u{3000}x",
-        "が\u{3000}x",
-        "x\u{3000}か\u{3099}",
-        "\u{1100}\u{1161}\u{3000}x",
-        "x\u{3000}\u{1100}\u{1161}",
-        "ㄅ\u{3000}x",
-        "東\u{3000}\u{3000}京",
-        "\u{3000}\u{3000}日",
-        "\u{3000}\u{3000}\u{3000}日",
-        "日\u{3000}\u{3000}a",
-        "、\u{3000}\u{3000}a",
-        "〇\u{3000}\u{3000}a",
-        "a\u{3000}\u{3000}。",
-        "東\u{0301}\u{3000}\u{3000}a",
-        "\u{FF23}\u{3000}\u{FF12}",
-        "\u{FF01}\u{3000}a",
-        "a\u{3000}\u{FF5E}",
-        "\u{FF23}\u{3000}\u{3000}\u{FF12}",
+        "a\u{3000}b",
+        "\u{3000}",
     ] {
         assert_eq!(
             accept(&profile, ok).as_str(),
@@ -2903,6 +2922,61 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
                 classes: Edition::U18.classes('\u{1680}'),
             },
         ),
+    ] {
+        let refused = refuse(&profile, bad);
+        assert_rule_refusal(
+            &refused,
+            CheckPoint::Candidate,
+            RuleId::NONSTANDARD_SEPARATORS,
+            exact(range.start, range.end),
+            kind,
+            bad,
+        );
+    }
+}
+
+#[test]
+fn ideographic_space_checks_cjk_contexts_with_script_extensions() {
+    let profile = eval_unrestricted_reject(RuleId::IDEOGRAPHIC_SPACE);
+
+    for ok in [
+        "",
+        "plain ascii",
+        "東\u{3000}京",
+        "𠮷\u{3000}田",
+        "〇\u{3000}x",
+        "x\u{3000}〇",
+        "、\u{3000}x",
+        "x\u{3000}。",
+        "か\u{3099}\u{3000}x",
+        "が\u{3000}x",
+        "x\u{3000}か\u{3099}",
+        "\u{1100}\u{1161}\u{3000}x",
+        "x\u{3000}\u{1100}\u{1161}",
+        "ㄅ\u{3000}x",
+        "東\u{3000}\u{3000}京",
+        "\u{3000}\u{3000}日",
+        "\u{3000}\u{3000}\u{3000}日",
+        "日\u{3000}\u{3000}a",
+        "、\u{3000}\u{3000}a",
+        "〇\u{3000}\u{3000}a",
+        "a\u{3000}\u{3000}。",
+        "東\u{0301}\u{3000}\u{3000}a",
+        "\u{FF23}\u{3000}\u{FF12}",
+        "\u{FF01}\u{3000}a",
+        "a\u{3000}\u{FF5E}",
+        "\u{FF23}\u{3000}\u{3000}\u{FF12}",
+        "a\u{2028}b",
+        "a\u{1680}b",
+    ] {
+        assert_eq!(
+            accept(&profile, ok).as_str(),
+            ok,
+            "expected pass for {ok:?}"
+        );
+    }
+
+    for (bad, range, kind) in [
         ("\u{3000}", 0..3, MatchKind::IdeographicSpaceContext),
         ("\u{3000}\u{3000}", 0..3, MatchKind::IdeographicSpaceContext),
         (
@@ -2942,7 +3016,7 @@ fn nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions()
         assert_rule_refusal(
             &refused,
             CheckPoint::Candidate,
-            RuleId::NONSTANDARD_SEPARATORS,
+            RuleId::IDEOGRAPHIC_SPACE,
             exact(range.start, range.end),
             kind,
             bad,
@@ -3484,7 +3558,8 @@ fn assumption_removal_and_cross_rule_interactions() {
         .unwrap();
     for (rule, witness) in [
         (RuleId::CONTROLS_EXCEPT_LF, "a\tb"),
-        (RuleId::NONSTANDARD_SEPARATORS, "  \u{3000}\u{3000}abc"),
+        (RuleId::NONSTANDARD_SEPARATORS, "a\u{2028}b"),
+        (RuleId::IDEOGRAPHIC_SPACE, "  \u{3000}\u{3000}abc"),
         (
             RuleId::EXCESSIVE_MARKS,
             "a\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}\u{0301}",
@@ -3553,10 +3628,12 @@ fn assumption_removal_and_cross_rule_interactions() {
         "1\u{20DD}",
         "=\u{0338}",
         "☺\u{FE0E}",
+        // A no-break space is the base of the mark after it, so space-variants keeps it.
+        "\u{00A0}\u{0301}",
     ] {
         assert_eq!(accept(&variants_detached, ok).as_str(), ok, "{ok:?}");
     }
-    for (bad, mark) in [("\u{00A0}\u{0301}", "[2,4)"), ("\u{2010}\u{0301}", "[3,5)")] {
+    for (bad, mark) in [("\u{2009}\u{0301}", "[3,5)"), ("\u{2010}\u{0301}", "[3,5)")] {
         let refused = refuse(&variants_detached, bad);
         assert_eq!(refused.at(), CheckPoint::Candidate, "{bad:?}");
         assert_eq!(
@@ -4306,8 +4383,53 @@ fn mixed_script_words_do_not_end_at_digit_after_unspaced_lookalike() {
     }
 }
 
+/// A U+00A0 directly before a combining mark is that mark's base, where The Unicode Standard shows
+/// a mark alone (section 2.11.4): no whitespace repair rewrites or trims it, so `label` passes what
+/// `detached-marks` passes, as in a commit subject naming a Telugu vowel sign.
 #[test]
-fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
+fn label_keeps_a_no_break_space_that_carries_a_mark() {
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .build()
+        .unwrap();
+    for (text, accepted) in [
+        // space-variants keeps the base.
+        ("sign \u{00A0}\u{0C3E} here", "sign \u{00A0}\u{0C3E} here"),
+        // outer-whitespace ends the leading run before it.
+        ("  \u{00A0}\u{0301}x", "\u{00A0}\u{0301}x"),
+        ("\u{00A0}\u{0301}", "\u{00A0}\u{0301}"),
+        // repeated-spaces ends the run before it.
+        ("a  \u{00A0}\u{0301}", "a \u{00A0}\u{0301}"),
+        ("a\u{00A0}\u{00A0}\u{0301}", "a \u{00A0}\u{0301}"),
+        // Any other no-break space is still a space.
+        ("10\u{00A0}000", "10 000"),
+    ] {
+        assert_eq!(accept(&label, text).as_str(), accepted, "{text:?}");
+    }
+    // A mark takes U+00A0 as its base only directly after it, so a joiner between them leaves the
+    // mark detached, as after any space.
+    let refused = refuse(&label, "a\u{00A0}\u{200D}\u{0301}");
+    assert!(
+        witnesses(&refused)
+            .iter()
+            .any(|w| w.starts_with("detached-marks")),
+        "{:?}",
+        witnesses(&refused)
+    );
+    // prose keeps a trailing no-break space that carries a mark: line-end trimming finds no
+    // whitespace before the mark.
+    let prose = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .build()
+        .unwrap();
+    assert_eq!(
+        accept(&prose, "a\u{00A0}\u{0301}\n").as_str(),
+        "a\u{00A0}\u{0301}\n"
+    );
+}
+
+#[test]
+fn label_folds_an_ideographic_space_outside_cjk_text_and_permitting_it_keeps_it() {
     let label = PolicyBuilder::new(Edition::U18)
         .preset(PresetId::LABEL)
         .build()
@@ -4352,12 +4474,27 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
     );
     assert_eq!(
         witnesses(&refuse(&prose, "John\u{3000}Smith")),
-        ["nonstandard-separators E[4,7)"]
+        ["ideographic-space E[4,7)"]
     );
     assert_eq!(
         witnesses(&refuse(&prose, "C\u{3000}2")),
-        ["nonstandard-separators E[1,4)"]
+        ["ideographic-space E[1,4)"]
     );
+    // A Japanese forum field permits it and keeps it, in prose and in label; nothing else changes:
+    // the Ogham space between Latin words is still refused.
+    for preset in [PresetId::PROSE, PresetId::LABEL] {
+        let kept = PolicyBuilder::new(Edition::U18)
+            .preset(preset)
+            .action(RuleId::IDEOGRAPHIC_SPACE, Action::Permit)
+            .build()
+            .unwrap();
+        assert_eq!(
+            accept(&kept, "Python\u{3000}venv").as_str(),
+            "Python\u{3000}venv",
+            "{preset}"
+        );
+        assert!(!passes(&kept, "Python\u{1680}venv"), "{preset}");
+    }
     let source = PolicyBuilder::new(Edition::U18)
         .preset(PresetId::SOURCE)
         .build()

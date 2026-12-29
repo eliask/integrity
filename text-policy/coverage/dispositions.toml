@@ -115,14 +115,22 @@ kind = "rule"
 definition = "nonstandard-separators@1"
 relation = "conditional"
 mechanism = "ogham-cjk-spacing"
-note = "U+1680 and U+3000 pass beside Ogham or CJK letters."
+note = "U+1680 passes beside Ogham letters."
 
 [[disposition]]
 predicate = "prop/gc/Zs@1"
 kind = "rule"
 definition = "space-variants@1"
 relation = "superset"
-note = "U+0020 and U+1680 are not variants; U+3000 is one only with no CJK text beside it."
+note = "U+0020, U+1680 and U+3000 are not variants."
+
+[[disposition]]
+predicate = "prop/gc/Zs@1"
+kind = "rule"
+definition = "ideographic-space@1"
+relation = "conditional"
+mechanism = "ogham-cjk-spacing"
+note = "U+3000 passes beside CJK letters, listed punctuation, U+3007 or fullwidth forms."
 
 [[disposition]]
 predicate = "prop/gc/Pd@1"
@@ -425,7 +433,7 @@ predicate = "rule/width-forms@1"
 kind = "rule"
 definition = "width-forms@1"
 relation = "exact"
-note = "The <wide> and <narrow> compatibility forms other than U+3000, which nonstandard-separators@1 judges in context."
+note = "The <wide> and <narrow> compatibility forms other than U+3000, which ideographic-space@1 judges in context."
 
 [[disposition]]
 predicate = "prop/Decomposition_Type@1"
@@ -564,8 +572,8 @@ note = "One occurrence per run, however far it exceeds six marks; the run length
 [[mechanism]]
 id = "ogham-cjk-spacing"
 status = "matches only"
-facts = ["rule/nonstandard-separators@1"]
-tests = ["nonstandard_separators_checks_ogham_and_cjk_contexts_with_script_extensions"]
+facts = ["rule/nonstandard-separators@1", "rule/ideographic-space@1"]
+tests = ["nonstandard_separators_checks_ogham_contexts", "ideographic_space_checks_cjk_contexts_with_script_extensions"]
 note = "An ideographic space beside CJK text passes without a fact."
 
 [[mechanism]]

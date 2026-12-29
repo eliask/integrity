@@ -451,15 +451,15 @@ fn overlapping_nfc_common_prefix_surviving_spans_real_engine() {
         .unwrap();
     assert_ledger_table(
         &profile,
-        "\u{00A0}\u{0315}\u{0300}",
+        "\u{2002}\u{0315}\u{0300}",
         " \u{0300}\u{0315}",
         &[
             (
                 RuleId::SPACE_VARIANTS,
                 RepairImpact::Layout,
-                0..2,
+                0..3,
                 " ",
-                Place::Exact(0..2),
+                Place::Exact(0..3),
                 Some(0..1),
             ),
             (
@@ -467,10 +467,24 @@ fn overlapping_nfc_common_prefix_surviving_spans_real_engine() {
                 RepairImpact::Spelling,
                 0..5,
                 " \u{0300}\u{0315}",
-                Place::Exact(0..6),
+                Place::Exact(0..7),
                 Some(0..5),
             ),
         ],
+    );
+    // A no-break space before the marks is their base: it stays, and only NFC reorders them.
+    assert_ledger_table(
+        &profile,
+        "\u{00A0}\u{0315}\u{0300}",
+        "\u{00A0}\u{0300}\u{0315}",
+        &[(
+            RuleId::NON_NFC,
+            RepairImpact::Spelling,
+            0..6,
+            "\u{00A0}\u{0300}\u{0315}",
+            Place::Exact(0..6),
+            Some(0..6),
+        )],
     );
 }
 

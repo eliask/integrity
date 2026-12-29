@@ -110,6 +110,7 @@ def main() -> None:
         "bidi-controls": "reject",
         "controls": "reject",
         "direction-marks": "reject",
+        "ideographic-space": "reject",
         "invisibles": "reject",
         "nonstandard-separators": "reject",
         "object-replacements": "reject",

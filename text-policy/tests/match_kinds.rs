@@ -123,7 +123,7 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
         &["scalar"],
     ),
     (
-        "any:nonstandard-separators=reject",
+        "any:ideographic-space=reject",
         "a\u{3000}b",
         &["ideographic_space_context"],
     ),

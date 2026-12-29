@@ -938,17 +938,18 @@ class = "Inappropriate ideographic spaces"
 description = "A full-width space appears without its required CJK context."
 example = "Latin\\u{3000}text"
 consequence = "A field can retain an unexpected alternate space spelling."
-handling = "With text-policy, east-asian-text requires an immediate CJK pack letter or listed punctuation next to U+3000; `prose` and source refuse U+3000 outside CJK context under nonstandard-separators even when Unrestricted, while `label` replaces it with U+0020 via space-variants and still refuses U+1680, U+2028 and U+2029."
+handling = "With text-policy, east-asian-text requires an immediate CJK pack letter or listed punctuation next to U+3000; `prose` and source refuse U+3000 outside CJK context under ideographic-space even when Unrestricted, while `label` replaces it with U+0020 and still refuses U+1680, U+2028 and U+2029 under nonstandard-separators. A field whose writers type it beside Latin words permits ideographic-space alone."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::packs_refuse_characters_outside_their_spelling_and_space_rules", rule = "repertoire", scalar = "U+3000" },
     { test = "text-policy/tests/field_profiles.rs::cjk_labels_accept_japanese_marks_and_name_spellings", scalar = "U+3000" },
-    { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "nonstandard-separators@1", scalar = "U+3000" },
+    { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "ideographic-space@1", scalar = "U+3000" },
 ]
 checks = [
-    { args = ["--policy", "prose"], input = "Latin\\u{3000}text", outcome = "refuse", rule = "nonstandard-separators@1" },
-    { args = ["--policy", "source"], input = "Latin\\u{3000}text", outcome = "refuse", rule = "nonstandard-separators@1" },
-    { args = ["--policy", "label"], input = "Latin\\u{3000}text", outcome = "pass", repaired_by = "space-variants@1", accepted = "Latin text" },
+    { args = ["--policy", "prose"], input = "Latin\\u{3000}text", outcome = "refuse", rule = "ideographic-space@1" },
+    { args = ["--policy", "prose", "--permit", "ideographic-space"], input = "Latin\\u{3000}text", outcome = "pass" },
+    { args = ["--policy", "source"], input = "Latin\\u{3000}text", outcome = "refuse", rule = "ideographic-space@1" },
+    { args = ["--policy", "label"], input = "Latin\\u{3000}text", outcome = "pass", repaired_by = "ideographic-space@1", accepted = "Latin text" },
     { args = ["--policy", "label"], input = "a\\u{1680}b", outcome = "refuse", rule = "nonstandard-separators@1" },
     { args = ["--policy", "label", "--allow", "east-asian-text"], input = "Latin\\u{3000}text", outcome = "refuse", rule = "repertoire" },
 ]

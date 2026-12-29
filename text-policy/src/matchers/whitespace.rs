@@ -180,15 +180,21 @@ pub(crate) const fn outer_whitespace_trigger(scalar: char, facts: ScalarFacts) -
 }
 
 /// Edge whitespace (`U+0009`, `U+000A`, `U+000D` and `General_Category=Zs` except `U+1680`) at
-/// the start or end of the text, deleted by the repair.
+/// the start or end of the text, deleted by the repair. A U+00A0 directly before a combining mark
+/// is that mark's base, so the leading run ends before it.
 #[derive(Clone, Copy)]
 pub(crate) struct OuterWhitespaceMachine {
     run_start: Option<usize>,
+    /// Where the run's last scalar starts, when it is U+00A0.
+    last_nbsp: Option<usize>,
 }
 
 impl OuterWhitespaceMachine {
     pub(crate) const fn new() -> Self {
-        Self { run_start: None }
+        Self {
+            run_start: None,
+            last_nbsp: None,
+        }
     }
 
     #[inline]
@@ -208,13 +214,20 @@ impl RuleMachine for OuterWhitespaceMachine {
         acct: &mut Accounting<'_>,
         emit: &mut RuleSink<'_>,
     ) -> Result<(), Exhaustion> {
+        let last_nbsp = self.last_nbsp.take();
         if facts.is_outer_whitespace(scalar) {
             self.run_start.get_or_insert(start);
+            if scalar == '\u{00A0}' {
+                self.last_nbsp = Some(start);
+            }
         } else if self.run_start.take() == Some(0) {
-            emit(
-                Event::repair(0..start, MatchKind::OuterWhitespace, ""),
-                acct,
-            )?;
+            let end = match last_nbsp {
+                Some(base) if facts.is_mark() => base,
+                _ => start,
+            };
+            if end > 0 {
+                emit(Event::repair(0..end, MatchKind::OuterWhitespace, ""), acct)?;
+            }
         }
         Ok(())
     }
@@ -225,6 +238,7 @@ impl RuleMachine for OuterWhitespaceMachine {
         acct: &mut Accounting<'_>,
         emit: &mut RuleSink<'_>,
     ) -> Result<(), Exhaustion> {
+        self.last_nbsp = None;
         if let Some(run_start) = self.run_start.take() {
             emit(
                 Event::repair(run_start..end, MatchKind::OuterWhitespace, ""),
@@ -246,20 +260,55 @@ pub(crate) const fn repeated_spaces_trigger(scalar: char, facts: ScalarFacts) ->
     facts.is_horizontal_whitespace(scalar)
 }
 
-/// A run of two or more horizontal whitespace scalars.
+/// A run of two or more horizontal whitespace scalars. A U+00A0 directly before a combining mark
+/// is that mark's base, not part of a run, so a U+00A0 waits for the next scalar.
 #[derive(Clone, Copy)]
 pub(crate) struct RepeatedSpacesMachine {
+    /// The run's start and whether it holds more than one scalar, not counting a held U+00A0.
     run: Option<(usize, bool)>,
+    /// Where a held U+00A0 starts.
+    pending_nbsp: Option<usize>,
 }
 
 impl RepeatedSpacesMachine {
     pub(crate) const fn new() -> Self {
-        Self { run: None }
+        Self {
+            run: None,
+            pending_nbsp: None,
+        }
     }
 
     #[inline]
     pub(crate) const fn run_state(&self) -> Option<(usize, bool)> {
-        self.run
+        match (self.run, self.pending_nbsp) {
+            (Some((start, _)), Some(_)) => Some((start, true)),
+            (Some(run), None) => Some(run),
+            (None, Some(start)) => Some((start, false)),
+            (None, None) => None,
+        }
+    }
+
+    fn extend(&mut self, start: usize) {
+        if let Some((_, multiple)) = &mut self.run {
+            *multiple = true;
+        } else {
+            self.run = Some((start, false));
+        }
+    }
+
+    fn close(
+        &mut self,
+        end: usize,
+        acct: &mut Accounting<'_>,
+        emit: &mut RuleSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        if let Some((run_start, true)) = self.run.take() {
+            emit(
+                Event::complete(run_start..end, MatchKind::RepeatedSpaces),
+                acct,
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -274,17 +323,18 @@ impl RuleMachine for RepeatedSpacesMachine {
         acct: &mut Accounting<'_>,
         emit: &mut RuleSink<'_>,
     ) -> Result<(), Exhaustion> {
-        if facts.is_horizontal_whitespace(scalar) {
-            if let Some((_, multiple)) = &mut self.run {
-                *multiple = true;
-            } else {
-                self.run = Some((start, false));
+        if let Some(base) = self.pending_nbsp.take() {
+            if facts.is_mark() {
+                return self.close(base, acct, emit);
             }
-        } else if let Some((run_start, true)) = self.run.take() {
-            emit(
-                Event::complete(run_start..start, MatchKind::RepeatedSpaces),
-                acct,
-            )?;
+            self.extend(base);
+        }
+        if scalar == '\u{00A0}' {
+            self.pending_nbsp = Some(start);
+        } else if facts.is_horizontal_whitespace(scalar) {
+            self.extend(start);
+        } else {
+            self.close(start, acct, emit)?;
         }
         Ok(())
     }
@@ -295,18 +345,15 @@ impl RuleMachine for RepeatedSpacesMachine {
         acct: &mut Accounting<'_>,
         emit: &mut RuleSink<'_>,
     ) -> Result<(), Exhaustion> {
-        if let Some((run_start, true)) = self.run.take() {
-            emit(
-                Event::complete(run_start..end, MatchKind::RepeatedSpaces),
-                acct,
-            )?;
+        if let Some(base) = self.pending_nbsp.take() {
+            self.extend(base);
         }
-        Ok(())
+        self.close(end, acct, emit)
     }
 
     #[inline]
     fn is_idle(&self) -> bool {
-        self.run.is_none()
+        self.run.is_none() && self.pending_nbsp.is_none()
     }
 }
 

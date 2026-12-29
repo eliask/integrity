@@ -562,7 +562,7 @@ test("every options object refuses a member it does not take with a TypeError, a
     invalid(`the Policy.build argument has no member "rules"; ${buildMembers}`),
   );
   withPolicy({ ...COMMONMARK, actions: { "line-end-whitespace@1": "permit" } }, (policy) => {
-    assert.ok(policy.policyString().endsWith(":a0cea4af6ef9688c"));
+    assert.ok(policy.policyString().endsWith(":b77d12ddfbd4cdbb"));
   });
   assert.throws(
     () => tp.Policy.build({ ...COMMONMARK, limts: { graphemes: { max: 80 } } }),
@@ -803,7 +803,8 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
       pinned.slice(0, pinned.lastIndexOf(":")),
       `tp1:${EDITION_ID}:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,bytes=0..,` +
         "controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject," +
-        "excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,non-nfc@1=repair," +
+        "excessive-marks@1=reject,graphemes=..80,ideographic-space@1=reject,invisibles@1=reject," +
+        "non-nfc@1=repair," +
         "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject," +
         "replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject",
     );

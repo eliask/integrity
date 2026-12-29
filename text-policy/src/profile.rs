@@ -137,7 +137,7 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
-pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 13] = [
+pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 14] = [
     RuleId::CR,
     RuleId::CONTROLS_EXCEPT_LF,
     RuleId::SOFT_HYPHENS,
@@ -145,6 +145,7 @@ pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 13] = [
     RuleId::PASTE_DEBRIS,
     RuleId::WORD_JOINERS,
     RuleId::SPACE_VARIANTS,
+    RuleId::IDEOGRAPHIC_SPACE,
     RuleId::HYPHEN_VARIANTS,
     RuleId::LINE_END_WHITESPACE,
     RuleId::OUTER_WHITESPACE,

@@ -665,9 +665,10 @@ const _: () = {
     assert!(RuleId::SOURCE_CONTROLS.index() == 31);
     assert!(RuleId::REPLACEMENT_CHARACTERS.index() == 32);
     assert!(RuleId::APOSTROPHE_VARIANTS.index() == 33);
-    assert!(KILL_REVIEW_MODE_BIT == 34);
-    assert!(KILL_RESTRICTED_MARKS_BIT == 35);
-    assert!(KILL_MIXED_SCRIPT_BIT == 36);
+    assert!(RuleId::IDEOGRAPHIC_SPACE.index() == 34);
+    assert!(KILL_REVIEW_MODE_BIT == 35);
+    assert!(KILL_RESTRICTED_MARKS_BIT == 36);
+    assert!(KILL_MIXED_SCRIPT_BIT == 37);
 };
 
 #[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
@@ -680,6 +681,7 @@ const ALL_COLD_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF)
     | rule_bit(RuleId::BLANK_SUBSTITUTES)
     | rule_bit(RuleId::NONSTANDARD_SEPARATORS)
     | rule_bit(RuleId::SPACE_VARIANTS)
+    | rule_bit(RuleId::IDEOGRAPHIC_SPACE)
     | rule_bit(RuleId::WORD_JOINERS)
     | rule_bit(RuleId::PASTE_DEBRIS)
     | rule_bit(RuleId::INVISIBLES)
@@ -2068,6 +2070,7 @@ impl CompiledSkim {
                 | rule_bit(RuleId::BLANK_SUBSTITUTES)
                 | rule_bit(RuleId::NONSTANDARD_SEPARATORS)
                 | rule_bit(RuleId::SPACE_VARIANTS)
+                | rule_bit(RuleId::IDEOGRAPHIC_SPACE)
                 | rule_bit(RuleId::WORD_JOINERS)
                 | rule_bit(RuleId::PASTE_DEBRIS)
                 | rule_bit(RuleId::INVISIBLES)
@@ -5591,6 +5594,7 @@ mod tests {
             controls: true,
             whitespace: true,
             space_variants: true,
+            ideographic_space: true,
             line_breaks: true,
             invisibles: true,
             bidi_controls: true,
@@ -5628,6 +5632,10 @@ mod tests {
             assert_eq!(
                 (pm & crate::stream::repairs::prelim_bit(RuleId::SPACE_VARIANTS)) != 0,
                 crate::matchers::space_variants_trigger(ch)
+            );
+            assert_eq!(
+                (pm & crate::stream::repairs::prelim_bit(RuleId::IDEOGRAPHIC_SPACE)) != 0,
+                ch == '\u{3000}'
             );
             assert_eq!(
                 (pm & crate::stream::repairs::prelim_bit(RuleId::HYPHEN_VARIANTS)) != 0,

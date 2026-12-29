@@ -583,7 +583,7 @@ Rendering can collapse spaces, tabs or line breaks. Example: `a\u{0020}\u{0020}b
 A full-width space appears without its required CJK context. Example: `Latin\u{3000}text`
 
 - **Consequence.** A field can retain an unexpected alternate space spelling.
-- **Configuration.** With text-policy, `east-asian-text` requires an immediate CJK pack letter or listed punctuation next to U+3000; `prose` and source refuse U+3000 outside CJK context under `nonstandard-separators` even when Unrestricted, while `label` replaces it with U+0020 via `space-variants` and still refuses U+1680, U+2028 and U+2029.
+- **Configuration.** With text-policy, `east-asian-text` requires an immediate CJK pack letter or listed punctuation next to U+3000; `prose` and source refuse U+3000 outside CJK context under `ideographic-space` even when Unrestricted, while `label` replaces it with U+0020 and still refuses U+1680, U+2028 and U+2029 under `nonstandard-separators`. A field whose writers type it beside Latin words permits `ideographic-space` alone.
 - **Reproducer.** Gate-tested
   - [packs_<wbr>refuse_<wbr>characters_<wbr>outside_<wbr>their_<wbr>spelling_<wbr>and_<wbr>space_<wbr>rules in field_profiles.rs](../text-policy/tests/field_profiles.rs)
   - [cjk_<wbr>labels_<wbr>accept_<wbr>japanese_<wbr>marks_<wbr>and_<wbr>name_<wbr>spellings in field_profiles.rs](../text-policy/tests/field_profiles.rs)

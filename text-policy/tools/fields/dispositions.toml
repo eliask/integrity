@@ -107,7 +107,7 @@ kind = "real"
 note = "U+3000 IDEOGRAPHIC SPACE in a code span, block or indented line, where it breaks the code a reader copies (by an approximate CommonMark reading)."
 fields = ["post-body", "comment"]
 outcome = "refuse"
-rule = "nonstandard-separators"
+rule = "ideographic-space"
 context = "code"
 
 [[disposition]]
@@ -174,17 +174,17 @@ ids = ["az/Q141037", "el/Q56231237", "grc/Q116471085", "mk/Q1959875", "tg/Q19956
 [[disposition]]
 id = "ideographic-space-in-prose"
 kind = "false-refusal"
-note = "U+3000 IDEOGRAPHIC SPACE typed by a Japanese input method beside Latin words, code names or at the start of a line: indenting, separating words or list items. prose refuses it because no East Asian letter touches it."
+note = "U+3000 IDEOGRAPHIC SPACE typed by a Japanese input method beside Latin words, code names or at the start of a line: indenting, separating words or list items. prose refuses it because no East Asian letter touches it; a field that keeps it permits ideographic-space."
 fields = ["post-body", "comment"]
 outcome = "refuse"
-rule = "nonstandard-separators"
+rule = "ideographic-space"
 context = "text"
 
 [[disposition]]
 id = "mark-shown-alone"
 kind = "false-refusal"
-note = "A combining mark shown on its own: after a hyphen in the dictionary notation of an umlaut plural, which detached-marks refuses on purpose, and on U+00A0 NO-BREAK SPACE in a commit subject, which label turns into a space before the check."
-fields = ["commit-subject", "post-body"]
+note = "A combining mark shown on its own after a hyphen, in the dictionary notation of an umlaut plural, which detached-marks refuses on purpose: a mark has a base only on a letter, number or symbol, U+00A0 or U+25CC."
+fields = ["post-body"]
 outcome = "refuse"
 rule = "detached-marks"
 
@@ -283,8 +283,7 @@ kind = "wrong-repair"
 note = "U+3000 IDEOGRAPHIC SPACE between Latin words of a Japanese title, as in Python, U+3000, venv, replaced by U+0020: the writer's full-width spacing is lost."
 fields = ["post-title"]
 outcome = "repair"
-rule = "space-variants"
-scalars = ["U+3000"]
+rule = "ideographic-space"
 
 [[disposition]]
 id = "no-break-space-flattened"
