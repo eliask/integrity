@@ -3046,9 +3046,23 @@ impl CompiledSkim {
         }
     }
 
-    /// Returns `true` when `bytes` can never start a boring run (nor a failed-word continuation),
-    /// or can start one only of a line feed before spaces or tabs that end their line, which is
-    /// never worth skimming.
+    /// Whether `bytes` starts with spaces or tabs that end their line, or a line feed before
+    /// them, where a skim under `line-end-whitespace` backs off to nothing.
+    pub(crate) fn starts_line_end_run(&self, bytes: &[u8]) -> bool {
+        if !self.certs.reject_space_lf {
+            return false;
+        }
+        // The look ahead is bounded, so a long run is skimmed as before.
+        let mut i = usize::from(bytes.first() == Some(&b'\n'));
+        let from = i;
+        while i < from + 16 && matches!(bytes.get(i), Some(b' ' | b'\t')) {
+            i += 1;
+        }
+        crate::scan_meter::examined!(i + 1);
+        i > from && matches!(bytes.get(i), None | Some(b'\n'))
+    }
+
+    /// Returns `true` when `bytes` can never start a boring run (nor a failed-word continuation).
     #[inline(always)]
     pub(crate) fn fast_reject_prefix(&self, bytes: &[u8]) -> bool {
         let Some(&b0) = bytes.first() else {
@@ -3056,22 +3070,6 @@ impl CompiledSkim {
         };
         let certs = &self.certs;
         if b0 < 0x80 {
-            if certs.reject_space_lf && matches!(b0, b' ' | b'\t' | b'\n') {
-                // A run of spaces and tabs before LF is line-end whitespace, which the skim backs
-                // off, so a skim from its start, or from the LF before it, gives back nothing. The
-                // look ahead is bounded, so a long run is skimmed as before.
-                let from = usize::from(b0 == b'\n');
-                let rest = bytes.get(from..).unwrap_or(&[]);
-                let run = rest
-                    .iter()
-                    .take(16)
-                    .take_while(|&&b| b == b' ' || b == b'\t')
-                    .count();
-                crate::scan_meter::examined!(from + run + 1);
-                if run > 0 && rest.get(run).is_none_or(|&b| b == b'\n') {
-                    return true;
-                }
-            }
             if certs.ascii_label || certs.ascii_prose {
                 (b0 < 0x20
                     && b0 != b'\n'

@@ -3722,6 +3722,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
             if pos >= skim_from
                 && self.tail.can_skim_boring
                 && !skim.fast_reject_prefix(rest.as_bytes())
+                && !skim.starts_line_end_run(rest.as_bytes())
                 && let Some(prior_word) = skim_entry.unwrap_or_else(|| self.skim_entry_word())
             {
                 let res = skim.skim_boring_run_prechecked(

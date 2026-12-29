@@ -60,7 +60,7 @@ doc_target = "text-policy/docs/policies.md#writing-system-packs"
 [[fields]]
 id = "prose@1"
 title = "Multiline prose"
-summary = "For plain multiline text. Keeps spacing within lines, tabs included, and the author's choices about where words and numbers may break."
+summary = "For plain multiline text. Keeps tabs, spacing within lines and the author's choices about where words and numbers may break."
 description = "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves tabs, typographic spaces, hyphen variants, soft hyphens and word joiners between visible characters. For CommonMark bodies, permit line-end whitespace."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
@@ -248,6 +248,26 @@ expect_refusal = "rule"
 expect_rule = "repertoire"
 expect_span = [1, 3]
 note = "Rejects U+037E lookalike semicolon because packs check exact scalar membership."
+
+[[packs.examples]]
+id = "latin-romanized-soft-sign-pass"
+label = "Positive: a romanized Russian name with the soft sign as a prime"
+kind = "positive"
+text = "Vladimir Il\u02B9ich"
+expect_verdict = "pass"
+expect_accepted = "Vladimir Il\u02B9ich"
+note = "The ALA-LC romanization writes the Cyrillic soft sign as U+02B9 MODIFIER LETTER PRIME and the hard sign as U+02BA MODIFIER LETTER DOUBLE PRIME."
+
+[[packs.examples]]
+id = "latin-cyrillic-soft-sign-refuse"
+label = "Negative: the Cyrillic soft sign itself in a Latin name"
+kind = "negative"
+text = "Il\u044Cich"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "repertoire"
+expect_span = [2, 4]
+note = "The letter is Cyrillic, so latin-text refuses it; the romanization's prime is the Latin spelling."
 
 [[packs]]
 id = "greek-text@1"
@@ -772,11 +792,11 @@ summary = "Control characters such as tab, escape or Ctrl+C, which terminals and
 next_step = "Replace each tab with spaces, and remove each other control character or, inside a line, put the character it stood for in its place. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
 noun = "a control character or tab"
 found = "contains a control character or tab"
-description = "Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C; the repair replaces each tab with one U+0020 SPACE, and the other control characters stay refused"
+description = "Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C"
 location = "Each matched scalar"
 witness = 'a\tb'
 witness_span = [1, 2]
-repair_effect = "replaces each tab with a space and still refuses the other control characters"
+repair_effect = "replaces each tab with a space; other controls stay refused"
 docs_data = "Unicode 18.0.0"
 doc_target = "text-policy/docs/policies.md#control-characters"
 
@@ -1507,11 +1527,11 @@ summary = "Runs of two or more spaces inside a label, which display as one space
 next_step = "Keep one space where there are several in a row."
 noun = "repeated spaces"
 found = "has more than one space in a row"
-description = "Runs of two or more consecutive horizontal whitespace characters; the repair writes one U+0020 SPACE for the run, or one U+3000 IDEOGRAPHIC SPACE for a run of ideographic spaces alone"
+description = "Runs of two or more consecutive horizontal whitespace characters"
 location = "Each maximal run of two or more horizontal whitespace scalars"
 witness = 'a  b'
 witness_span = [1, 3]
-repair_effect = "replaces each run with one space"
+repair_effect = "replaces each run with one space, or one U+3000 if it is all U+3000"
 docs_data = "Unicode 18.0.0"
 doc_target = "text-policy/docs/policies.md#copy-paste-repairs-and-spacing"
 
@@ -1552,7 +1572,7 @@ summary = "Accents and other combining marks with no letter to attach to, which 
 next_step = "Remove the stray mark, or put it right after the letter it belongs to."
 noun = "a mark with no letter to attach to"
 found = "contains a mark with no letter to attach to"
-description = "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence; U+200D between a base and its marks is passed over, and an emoji modifier (Emoji_Modifier, U+1F3FB to U+1F3FF) with no base stands as a symbol of its own, except directly after White_Space, whose grapheme cluster it extends"
+description = "Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence; a mark on U+00A0 or U+25CC, which show a mark alone, has its base; U+200D between a base and its marks is passed over, and an emoji modifier (Emoji_Modifier, U+1F3FB to U+1F3FF) with no base stands as a symbol of its own, except directly after White_Space, whose grapheme cluster it extends"
 location = "From the first mark or extender with no base to the end of its run of marks and extenders"
 witness = '\u{0301}\u{0302}a'
 witness_span = [0, 4]
@@ -1578,6 +1598,26 @@ expect_refusal = "rule"
 expect_rule = "detached-marks@1"
 expect_span = [1, 3]
 note = "Marks cannot attach to whitespace."
+
+[[rules.examples]]
+id = "detached-marks-shown-alone-pass"
+label = "Positive: a combining accent shown alone on a no-break space"
+kind = "positive"
+text = "U+0301 (\u00A0\u0301) is the acute accent"
+expect_verdict = "pass"
+expect_accepted = "U+0301 (\u00A0\u0301) is the acute accent"
+note = "The Unicode Standard shows a mark in isolation on U+00A0 NO-BREAK SPACE (section 2.11.4), and its charts on U+25CC DOTTED CIRCLE."
+
+[[rules.examples]]
+id = "detached-marks-after-hyphen-refuse"
+label = "Negative: an umlaut written after a hyphen"
+kind = "negative"
+text = "Haus, -\u0308er"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "detached-marks@1"
+expect_span = [7, 9]
+note = "The dictionary notation for an umlaut plural puts the mark on a hyphen, where it stacks onto the hyphen in some fonts and stands alone in others; only the bases the Unicode Standard names for showing a mark alone pass."
 
 [[rules.examples]]
 id = "detached-marks-tag-after-punctuation-pass"
@@ -1739,7 +1779,7 @@ summary = "Words that mix writing systems to pass as another word, such as paypa
 next_step = "Retype the word in one writing system."
 noun = "a word that mixes writing systems"
 found = "contains a word that mixes writing systems"
-description = "Letter-and-mark words, which numbers, underscores and transparent format characters (U+00AD, U+2060, U+200E, U+200F, U+061C) do not end, combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script; Greek letters with no Latin lookalike count as Latin too"
+description = "Letter-and-mark words, which numbers and transparent format characters (U+00AD, U+2060, U+200E, U+200F, U+061C) do not end and connector punctuation (General_Category Pc, such as U+005F) ends, combining incompatible writing systems outside UTS #39 Highly Restrictive mixes, where a word also ends at tatweel after a cursive letter and where a script written without spaces between words meets another script, unless its letters sit between letters of one other script; Greek letters with no Latin lookalike count as Latin too"
 location = "The whole word"
 witness = 'p\u{0430}ypal pay'
 witness_span = [0, 7]
@@ -1782,7 +1822,27 @@ expect_verdict = "refuse"
 expect_refusal = "rule"
 expect_rule = "mixed-script-words@1"
 expect_span = [0, 4]
-note = "Digits and underscores do not end a word, so a1 with a Cyrillic a is one word."
+note = "Digits do not end a word, so a1 with a Cyrillic a is one word."
+
+[[rules.examples]]
+id = "mixed-script-underscore-pass"
+label = "Positive: an underscore joins an Ethiopic and a Latin word in a file name"
+kind = "positive"
+text = "\u12A0\u121B\u122D\u129B_notes.txt"
+expect_verdict = "pass"
+expect_accepted = "\u12A0\u121B\u122D\u129B_notes.txt"
+note = "An underscore ends a word, so the Ethiopic word and the Latin word beside it are judged apart."
+
+[[rules.examples]]
+id = "mixed-script-underscore-refuse"
+label = "Negative: a mixed word beside an underscore"
+kind = "negative"
+text = "p\u0430ypal_login"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "mixed-script-words@1"
+expect_span = [0, 7]
+note = "A word that mixes writing systems is refused on either side of an underscore."
 
 [[rules.examples]]
 id = "mixed-script-myanmar-insertion-refuse"

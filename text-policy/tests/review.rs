@@ -1025,8 +1025,8 @@ fn review_sees_through_transparent_characters_in_mixed_script_words() {
 }
 
 #[test]
-fn review_warns_for_digit_or_underscore_after_unspaced_lookalike() {
-    for text in ["g\u{101D}1ogle", "p\u{101D}_ypal", "g\u{101D}\u{00AD}ogle"] {
+fn review_warns_for_digit_after_unspaced_lookalike() {
+    for text in ["g\u{101D}1ogle", "g\u{101D}\u{00AD}ogle"] {
         let found = string(text);
         assert_eq!(found.outcome(), Outcome::Attention, "{text:?}");
         let location = found

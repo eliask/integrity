@@ -4130,12 +4130,13 @@ fn joiners_pass_where_an_orthography_writes_them_and_nowhere_else() {
 }
 
 #[test]
-fn mixed_script_words_join_across_digits_and_underscores_and_admit_greek_symbols() {
+fn mixed_script_words_join_across_digits_and_admit_greek_symbols() {
     let mixed = unrestricted_policy([(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)]);
     for (text, refused) in [
         ("a1\u{0430}", "mixed-script-words E[0,4)"),
         ("abc2\u{0430} x", "mixed-script-words E[0,6)"),
-        ("v_\u{0430}", "mixed-script-words E[0,4)"),
+        // An underscore ends a word, so the mixed word before it is one word.
+        ("p\u{0430}y_x", "mixed-script-words E[0,4)"),
         // The word ends at its last letter, not after the digits that follow it.
         ("\u{0430}b12 x", "mixed-script-words E[0,3)"),
         // Omicron looks like o.
@@ -4154,6 +4155,7 @@ fn mixed_script_words_join_across_digits_and_underscores_and_admit_greek_symbols
         "COVID19",
         "\u{0414}\u{043E}\u{043C}2",
         "x_1",
+        "v_\u{0430}",
         "\u{03BB}\u{03CC}\u{03B3}\u{03BF}\u{03C2}",
         "hand\u{00AD}book",
     ] {
@@ -4248,7 +4250,7 @@ fn mixed_script_words_see_through_transparent_characters() {
 }
 
 #[test]
-fn mixed_script_words_do_not_end_at_digit_or_underscore_after_unspaced_lookalike() {
+fn mixed_script_words_do_not_end_at_digit_after_unspaced_lookalike() {
     let mixed = unrestricted_policy([(RuleId::MIXED_SCRIPT_WORDS, Action::Reject)]);
     let label = PolicyBuilder::new(Edition::U18)
         .preset(PresetId::LABEL)
@@ -4262,7 +4264,6 @@ fn mixed_script_words_do_not_end_at_digit_or_underscore_after_unspaced_lookalike
 
     for (word, label_expected) in [
         ("g\u{101D}1ogle", "mixed-script-words E[0,9)"),
-        ("p\u{101D}_ypal", "mixed-script-words E[0,9)"),
         ("g\u{101D}\u{00AD}ogle", "mixed-script-words D[0,4)[6,10)"),
     ] {
         let expected = format!("mixed-script-words E[0,{})", word.len());
@@ -4288,6 +4289,8 @@ fn mixed_script_words_do_not_end_at_digit_or_underscore_after_unspaced_lookalike
         "\u{0E15}\u{0E49}\u{0E2D}\u{0E07}wfh\u{0E23}\u{0E31}\u{0E1A}",
         "100m\u{3068}200m",
         "\u{0E01}123a",
+        // An underscore ends the word before the unspaced letter could sit between Latin ones.
+        "p\u{101D}_ypal",
     ] {
         assert!(passes(&mixed, text), "{text:?}");
     }
@@ -4955,5 +4958,70 @@ fn mixed_script_words_through_alm_with_arabic_script_pack() {
             "\u{0633}\u{0644}\u{061C}\u{0627}\u{0645}"
         )),
         ["repertoire E[4,6)"]
+    );
+}
+
+/// The Unicode Standard shows a combining mark alone on U+00A0 NO-BREAK SPACE (section 2.11.4)
+/// and, in its charts, on U+25CC DOTTED CIRCLE, so `detached-marks` gives the mark its base
+/// there; a mark on a hyphen, as a dictionary writes an umlaut plural, is still detached, and so
+/// is an emoji modifier on a no-break space.
+#[test]
+fn a_mark_shown_alone_has_its_base_on_a_no_break_space_or_a_dotted_circle() {
+    let prose = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::PROSE)
+        .build()
+        .unwrap();
+    for text in [
+        "U+0301 (\u{00A0}\u{0301})",
+        "U+0301 (\u{25CC}\u{0301})",
+        "(\u{00A0}\u{0323}\u{0301})",
+    ] {
+        assert_eq!(accept(&prose, text).as_str(), text);
+    }
+    assert_eq!(
+        witnesses(&refuse(&prose, "Haus, -\u{0308}er")),
+        ["detached-marks E[7,9)"]
+    );
+    assert_eq!(
+        witnesses(&refuse(&prose, "a\u{00A0}\u{1F3FB}b")),
+        ["detached-marks E[3,7)"]
+    );
+}
+
+/// An underscore ends a word for `mixed-script-words`, so a file name that joins a word of one
+/// writing system to a word of another passes, and a mixed word on either side is still refused.
+#[test]
+fn an_underscore_ends_a_word_for_mixed_script_words() {
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .build()
+        .unwrap();
+    let file = "\u{12A0}\u{121B}\u{122D}\u{129B}_notes.txt";
+    assert_eq!(accept(&label, file).as_str(), file);
+    assert_eq!(
+        witnesses(&refuse(&label, "p\u{0430}ypal_login")),
+        ["mixed-script-words E[0,7)"]
+    );
+    assert_eq!(
+        witnesses(&refuse(&label, "login_p\u{0430}ypal")),
+        ["mixed-script-words E[6,13)"]
+    );
+}
+
+/// `latin-text` admits U+02B9 and U+02BA, which romanize the Cyrillic soft and hard signs, and
+/// still refuses the Cyrillic signs themselves.
+#[test]
+fn latin_text_admits_the_romanized_soft_and_hard_signs() {
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
+        .build()
+        .unwrap();
+    for name in ["Vladimir Il\u{02B9}ich", "Ob\u{02BA}edinenie"] {
+        assert_eq!(accept(&label, name).as_str(), name);
+    }
+    assert_eq!(
+        witnesses(&refuse(&label, "Il\u{044C}ich")),
+        ["mixed-script-words E[0,7)", "repertoire E[2,4)"]
     );
 }

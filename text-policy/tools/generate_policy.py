@@ -694,6 +694,15 @@ def repertoire_tables(data, out, unicode_data, masks, styled, shared_symbols, ow
                 assert letters["LATIN"][cp] == 0, hex(cp)
                 letters["LATIN"][cp] = 1
                 membership_changes["LATIN"].append((True, cp, unicode_name))
+            # U+02B9 MODIFIER LETTER PRIME and U+02BA MODIFIER LETTER DOUBLE PRIME, which romanize
+            # the Cyrillic soft and hard signs in names: the ALA-LC Russian table writes ь and ъ
+            # as them, and NamesList annotates them as the transliteration of both signs.
+            # https://www.loc.gov/catdir/cpso/romanization/russian.pdf
+            # https://www.unicode.org/Public/18.0.0/ucd/NamesList.txt
+            if cp in (0x02B9, 0x02BA):
+                assert letters["LATIN"][cp] == 0, hex(cp)
+                letters["LATIN"][cp] = 1
+                membership_changes["LATIN"].append((True, cp, unicode_name))
             if not compatible:
                 continue
             membership = options if script in neutral else {script}
@@ -1201,7 +1210,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                     b1 = cls(sg1) if sg1 is not None else 0
             elif not is_neutral:
                 continue
-            elif mc == 3 or cp in (0x5F, 0xFF3F):
+            elif mc == 3:
                 b0 = b1 = 5
             else:
                 b0 = b1 = 4
@@ -1428,7 +1437,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                 continue
             if not is_neutral:
                 continue
-            if mc == 3 or cp in (0x5F, 0xFF3F):
+            if mc == 3:
                 raw[cp] = 5
             else:
                 raw[cp] = 4

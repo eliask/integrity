@@ -735,6 +735,8 @@ fn mixed_script_checks_letter_and_mark_words() {
         "ဗမာnameမြန်မာ",
         // Tatweel joins a prefix to any word.
         "ل\u{0640}ABC",
+        // An underscore ends a word.
+        "v_а",
     ] {
         assert_eq!(accepted(&standalone, input).as_str(), input);
     }
@@ -744,9 +746,10 @@ fn mixed_script_checks_letter_and_mark_words() {
         // The Highly Restrictive combinations still judge mixes among their own scripts.
         ("한カ", 0..6),
         ("aα", 0..3),
-        // Numbers and underscores stay inside a word.
+        // Numbers stay inside a word, and an underscore ends one, so a mixed word before it is
+        // refused alone.
         ("a1а", 0..4),
-        ("v_а", 0..4),
+        ("pаy_x", 0..4),
         // A Latin i for the final YEH of a Persian word.
         ("اضافi", 0..9),
         // A lookalike word inside unspaced text or after tatweel is still one word.
