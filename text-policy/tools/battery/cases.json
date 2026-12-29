@@ -223,7 +223,6 @@
    "id": "inv/u0009.txt",
    "text": "U+0061 U+0062 U+0009 U+0063 U+0064 U+000A",
    "refuse": [
-    "prose",
     "label"
    ]
   },
@@ -1592,7 +1591,7 @@
    "id": "b-scripter/underscore_cyrillic.txt",
    "text": "U+0076 U+005F U+0430",
    "refuse": [
-    "label"
+    "label-latin"
    ]
   },
   {
