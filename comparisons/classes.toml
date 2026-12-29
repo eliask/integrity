@@ -2,7 +2,7 @@
 # Regenerate with uv run --offline --no-project python -I scripts/check-catalogue.py --write.
 
 gaps = [
-    "Pick a pack or unrestricted field profile (`prose` or `label`) for the writing and renderer you support. Packs can refuse legitimate text, such as Yoruba tone spellings and rare Japanese name characters; keep the default unrestricted repertoire for multilingual display names and prose.",
+    "Pick a pack or unrestricted field profile (`prose` or `label`) for the writing and renderer you support. Packs can refuse legitimate text, such as Navajo spellings and rare Japanese name characters; keep the default unrestricted repertoire for multilingual display names and prose.",
     "Set input, output and storage caps for untrusted text. Fixed-cap streaming, display width and visual uniqueness are outside the current checks.",
     "Paste guards and the experimental broker cover particular paths. Recipient binding across forwarders, cancellation and fresh keystrokes need end-to-end checks.",
 ]
@@ -526,7 +526,7 @@ checks = [
     { args = ["--policy", "prose", "--allow", "latin-text"], input = "\\u{0430}", outcome = "refuse", rule = "repertoire" },
 ]
 incidents = []
-gaps = "The packs omit rare characters such as the Japanese name character 𠮷 and multi-scalar spellings such as Yoruba ẹ́; use an unrestricted field where needed."
+gaps = "The packs omit rare characters such as the Japanese name character 𠮷 and the spellings of languages CLDR has no locale for, such as Navajo; use an unrestricted field where needed."
 
 [[classes]]
 family = "Repertoire"

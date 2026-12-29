@@ -16,8 +16,9 @@ use text_policy::inspection::{
 };
 use text_policy::{
     Action, Admission, BuildError, CheckPoint, Class, DecompositionTag, Diagnostic, Direction,
-    EncodingErrorKind, Input, LimitBounds, Location, MatchKind, OperationError, Options, Policy,
-    PolicyBuilder, PresetId, Reason, Refused, Repertoire, Resource, RuleId, Unit, escape,
+    EncodingErrorKind, Input, LimitBounds, Location, MatchKind, OperationError, Options, PackId,
+    PackSet, Policy, PolicyBuilder, PresetId, Reason, Refused, Repertoire, Resource, RuleId, Unit,
+    escape,
 };
 use unicode_normalization::UnicodeNormalization;
 
@@ -323,6 +324,27 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
     expected[0xE0001] |= 1 << 11;
     expected[0xE007F] |= 1 << 12;
 
+    // The compatibility characters a writing-system pack admits are ordinary text, which the
+    // rule passes, as are U+00AA, U+00BA, U+2122 and U+2139.
+    let packs = PolicyBuilder::new(Edition::U18)
+        .repertoire(Repertoire::packs(
+            PackSet::new(PackId::ALL.iter().copied()).unwrap(),
+        ))
+        .build()
+        .unwrap();
+    let admitted = |cp: usize| {
+        matches!(cp, 0xAA | 0xBA | 0x2122 | 0x2139)
+            || matches!(
+                packs.admit(
+                    char::from_u32(u32::try_from(cp).unwrap())
+                        .unwrap()
+                        .to_string()
+                        .as_str(),
+                    &FULL
+                ),
+                Ok(Admission::Pass(_))
+            )
+    };
     let mut styles = BTreeMap::new();
     for (cp, combining_class, mapping) in decompositions {
         let (tag, hex) = mapping.split_once(' ').unwrap();
@@ -347,9 +369,7 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
             }
             _ => continue,
         };
-        if !matches!(cp, 0xAA | 0xBA | 0x2122 | 0x2139)
-            && spelling(hex).chars().any(|c| alphanumeric[c as usize])
-        {
+        if !admitted(cp) && spelling(hex).chars().any(|c| alphanumeric[c as usize]) {
             // NFC must preserve styled scalars and their source ranges for early checks.
             assert_eq!(combining_class, "0", "U+{cp:04X}");
             assert!(!canonical_components.contains(&cp), "U+{cp:04X}");

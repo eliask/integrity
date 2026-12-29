@@ -1,10 +1,7 @@
-//! Rules that judge each scalar by itself (14 stateless rules) plus the 3 minimal-lookahead
-//! stateful scalar machines (`controls-except-tab-lf` CR, `styled-alphanumerics` unit
-//! exponents, and `source-controls`).
+//! Rules that judge each scalar by itself (14 stateless rules) plus the 2 minimal-lookahead
+//! stateful scalar machines (`controls-except-tab-lf` CR and `source-controls`).
 
 use std::ops::Range;
-
-use bounded_unicode::MajorCategory;
 
 use super::Event;
 use super::context::is_direction_mark;
@@ -59,23 +56,19 @@ pub(crate) fn is_latin_ligature(edition: Edition, scalar: char) -> bool {
             .any(|&(ligature, _)| ligature == cp)
 }
 
-/// Whether `scalar` is a styled compatibility character matched statelessly by
-/// `styled-alphanumerics` (excluding `U+00B2`/`U+00B3`, handled by [`StyledExponentMachine`]).
+/// Whether `scalar` is a styled compatibility character matched by `styled-alphanumerics`.
 #[inline]
 pub(crate) fn is_styled_compatibility_stateless(edition: Edition, scalar: char) -> bool {
     scalar >= '\u{00B2}'
-        && !styled_exponent_trigger(scalar)
         && bmp_page_hit(&edition.tables().styled_bmp_pages, scalar)
         && range_value(edition.tables().styled_compatibility, scalar).is_some()
 }
 
 /// Whether `review` notes `scalar` as a compatibility character: a non-ASCII scalar in the
-/// edition's compatibility notes table, or `U+00B2` / `U+00B3`.
+/// edition's compatibility notes table.
 #[inline]
 pub(crate) fn is_compatibility_note(edition: Edition, scalar: char) -> bool {
-    !scalar.is_ascii()
-        && (range_value(edition.tables().compatibility_notes, scalar)
-            || styled_exponent_trigger(scalar))
+    !scalar.is_ascii() && range_value(edition.tables().compatibility_notes, scalar)
 }
 
 /// Fast char-only check for stateless rules outside `NEEDS_FACTS_FOR_TRIGGER_MASK`.
@@ -329,109 +322,6 @@ impl RuleMachine for ControlsExceptTabLfCrMachine {
                 acct,
             )?;
         }
-        Ok(())
-    }
-
-    #[inline]
-    fn is_idle(&self) -> bool {
-        self.pending.is_none()
-    }
-}
-
-/// Trigger predicate for `styled-alphanumerics`'s unit-exponent lookahead.
-#[inline]
-pub(crate) const fn styled_exponent_trigger(scalar: char) -> bool {
-    matches!(scalar, '\u{00B2}' | '\u{00B3}')
-}
-
-/// 1-scalar lookahead for `U+00B2` and `U+00B3` under `styled-alphanumerics`.
-#[derive(Clone, Copy)]
-pub(crate) struct StyledExponentMachine {
-    edition: Edition,
-    pending: Option<(usize, char, char)>,
-}
-
-impl StyledExponentMachine {
-    pub(crate) const fn new(edition: Edition) -> Self {
-        Self {
-            edition,
-            pending: None,
-        }
-    }
-
-    #[inline]
-    pub(crate) fn pending_start(&self) -> Option<usize> {
-        self.pending.map(|(start, _, _)| start)
-    }
-
-    fn emit_exponent(
-        &self,
-        start: usize,
-        scalar: char,
-        acct: &mut Accounting<'_>,
-        emit: &mut RuleSink<'_>,
-    ) -> Result<(), Exhaustion> {
-        let Some(tag) = range_value(self.edition.tables().styled_compatibility, scalar) else {
-            return Ok(());
-        };
-        emit(
-            Event::complete(
-                start..start + scalar.len_utf8(),
-                MatchKind::StyledCompatibility { scalar, tag },
-            ),
-            acct,
-        )
-    }
-}
-
-impl RuleMachine for StyledExponentMachine {
-    fn push_scalar(
-        &mut self,
-        scalar: char,
-        facts: ScalarFacts,
-        ctx: &SharedContext,
-        start: usize,
-        _end: usize,
-        acct: &mut Accounting<'_>,
-        emit: &mut RuleSink<'_>,
-    ) -> Result<(), Exhaustion> {
-        let unicode = self.edition.unicode();
-        if let Some((exp_start, exp_ch, unit)) = self.pending.take() {
-            let next_cat = facts.major_category();
-            let same_script = unicode
-                .letter_scripts(unit)
-                .zip(unicode.letter_scripts(scalar))
-                .is_some_and(|(u, n)| u.intersects(n));
-            let blocks = next_cat == MajorCategory::Number
-                || facts.is_mark()
-                || (next_cat == MajorCategory::Letter && same_script);
-            if blocks {
-                self.emit_exponent(exp_start, exp_ch, acct, emit)?;
-            }
-        }
-        if matches!(scalar, '\u{00B2}' | '\u{00B3}') {
-            let unit = match ctx.prev_non_mark {
-                Some('.') => ctx.prev_before_non_mark,
-                other => other,
-            }
-            .filter(|&c| unicode.major_category(c) == MajorCategory::Letter);
-            if let Some(unit) = unit {
-                self.pending = Some((start, scalar, unit));
-            } else {
-                self.emit_exponent(start, scalar, acct, emit)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn finish(
-        &mut self,
-        _end: usize,
-        _acct: &mut Accounting<'_>,
-        _emit: &mut RuleSink<'_>,
-    ) -> Result<(), Exhaustion> {
-        // EOF passes a pending unit exponent.
-        self.pending = None;
         Ok(())
     }
 

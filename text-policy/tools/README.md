@@ -116,6 +116,18 @@ uv run --offline --no-project python -I text-policy/tools/battery/run.py
 
 Exit status 2 means a threat passed unchanged or a usage sample was refused: fix the change. Exit status 1 means outcomes differ from the record: read every flip, and if each is intended, record the new outcomes with `--write`, which refuses while any threat or usage check fails, and give the reasons in the commit message. The battery's evaluator is the `battery_runner` example, built from this checkout. [run.py](battery/run.py) · [runner.rs](battery/runner.rs)
 
+## Check the packs against CLDR
+
+The writing-system packs take the letters, spellings and punctuation of the languages they serve from CLDR 49's exemplars, through the extract [exemplars.txt](cldr/exemplars.txt) that the table generator reads. Run the check after changing a pack, the extract or its [exclusions](cldr/exclusions.toml), and after a CLDR upgrade. It fails when the extract differs from the pinned CLDR 49 zip, when the inspector built from this checkout refuses an exemplar or number symbol, in NFC, NFD or upper case, that no exclusion explains, or when an excluded one passes. It runs offline, outside CI, and reads the zip that the lookalike fetcher caches under its SHA-256. From the repository root:
+
+```sh
+uv run --no-project python -I text-policy/tools/lookalike/fetch.py
+cargo build --release --locked --offline -p text-policy --bin text-inspect
+uv run --offline --no-project python -I text-policy/tools/cldr/check.py
+```
+
+After a CLDR upgrade, pin the new zip in [sources.toml](lookalike/sources.toml), rewrite the extract with `check.py --write`, regenerate the tables and read every change to the packs in the generator's report. [check.py](cldr/check.py)
+
 ## Independent property comparison
 
 `./scripts/gate.sh --full` builds and runs the comparison offline and fails if the build or the comparison fails. Fetch its separately locked dependencies during gate preparation. [Offline gate fetches](#prepare-the-offline-gate)

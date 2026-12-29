@@ -1,0 +1,35 @@
+# CLDR 49 exemplars and number symbols the packs refuse on purpose. generate_policy.py leaves
+# them out of the packs it builds from exemplars.txt, and check.py fails when one of them is
+# admitted or when a refusal is not listed here. An entry names its pack and either an item's
+# scalars or a first..last range of single scalars.
+
+[[exclude]]
+pack = "east-asian-text"
+first = "U+FE30"
+last = "U+FE6F"
+reason = """The vertical and small presentation forms, compatibility characters for the legacy \
+CNS 11643 encoding that NFKC folds into the ordinary punctuation the pack admits. Text holds \
+them after a conversion from that encoding, not because a writer chose them."""
+
+[[exclude]]
+pack = "greek-text"
+item = "U+0065"
+reason = """The exponent mark of el's scientific notation is the Latin letter e. A Greek field \
+that holds numbers such as 1,5e3 needs latin-text as well."""
+
+[[exclude]]
+pack = "latin-text"
+item = "U+02B2 U+1D43"
+reason = """Anii's ordinal suffix in superscript letters (blo numbers exemplars). U+1D43 and \
+U+1D58 look like a and u raised, and the review warns about them inside words, as in \
+p U+1D43 ypal; the French ordinal letters, which no word mistakes for its own, are admitted."""
+
+[[exclude]]
+pack = "latin-text"
+item = "U+1D4F U+1D43"
+reason = "Anii's other ordinal suffix, for the same reason as U+02B2 U+1D43."
+
+[[exclude]]
+pack = "latin-text"
+item = "U+1D58"
+reason = "Sicilian's superscript ordinal u (scn numbers exemplars), for the same reason as U+02B2 U+1D43."

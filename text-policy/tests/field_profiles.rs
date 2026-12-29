@@ -1408,8 +1408,9 @@ fn multilingual_display_name_and_prose_corpus() {
         );
     }
 
-    // Yoruba multi-scalar letters have no single precomposed NFC scalar: latin-text
-    // refuses them, whereas Repertoire::unrestricted() accepts them.
+    // Yoruba multi-scalar letters have no single precomposed NFC scalar; latin-text admits them
+    // from CLDR's Yoruba exemplars, as Repertoire::unrestricted() does, and still refuses a
+    // letter with marks that no language writes.
     for yoruba in [
         "\u{1EB9}\u{0301}",
         "\u{1ECD}\u{0301}",
@@ -1417,13 +1418,14 @@ fn multilingual_display_name_and_prose_corpus() {
         "n\u{0304}",
     ] {
         assert_eq!(accepted(&prose_unrestricted, yoruba).as_str(), yoruba);
-        let refused = refuse(&prose_latin, yoruba);
-        assert!(
-            has(&refused, Subject::Repertoire),
-            "latin-text on {yoruba:?}: {}",
-            describe(&refused)
-        );
+        assert_eq!(accepted(&prose_latin, yoruba).as_str(), yoruba);
     }
+    let refused = refuse(&prose_latin, "q\u{0304}");
+    assert!(
+        has(&refused, Subject::Repertoire),
+        "latin-text on q with macron: {}",
+        describe(&refused)
+    );
 
     // Assumption-removal on unrestricted field profiles: removing one structural rule
     // with into_builder() and a permit action drops that guard while sibling guards remain

@@ -342,7 +342,7 @@ A field encounters letters outside its selected pack. Example: `Latin pack with 
   - [frozen_<wbr>profile_<wbr>boundaries_<wbr>and_<wbr>refusals in field_profiles.rs](../text-policy/tests/field_profiles.rs)
   - [packs_<wbr>refuse_<wbr>characters_<wbr>outside_<wbr>their_<wbr>spelling_<wbr>and_<wbr>space_<wbr>rules in field_profiles.rs](../text-policy/tests/field_profiles.rs)
   - [multilingual_<wbr>display_<wbr>name_<wbr>and_<wbr>prose_<wbr>corpus in field_profiles.rs](../text-policy/tests/field_profiles.rs)
-- **Limits.** The packs omit rare characters such as the Japanese name character 𠮷 and multi-scalar spellings such as Yoruba ẹ́; use an unrestricted field where needed.
+- **Limits.** The packs omit rare characters such as the Japanese name character 𠮷 and the spellings of languages CLDR has no locale for, such as Navajo; use an unrestricted field where needed.
 
 ### Invalid mark combinations
 
@@ -855,6 +855,6 @@ A display path interprets text as terminal control data. Example: `\x1B in text 
 
 ## Gaps
 
-- Pick a pack or unrestricted field profile (`prose` or `label`) for the writing and renderer you support. Packs can refuse legitimate text, such as Yoruba tone spellings and rare Japanese name characters; keep the default unrestricted repertoire for multilingual display names and prose.
+- Pick a pack or unrestricted field profile (`prose` or `label`) for the writing and renderer you support. Packs can refuse legitimate text, such as Navajo spellings and rare Japanese name characters; keep the default unrestricted repertoire for multilingual display names and prose.
 - Set input, output and storage caps for untrusted text. Fixed-cap streaming, display width and visual uniqueness are outside the current checks.
 - Paste guards and the experimental broker cover particular paths. Recipient binding across forwarders, cancellation and fresh keystrokes need end-to-end checks.
