@@ -58,6 +58,14 @@ The stored string begins `tp1:u18.0r1:any:` and ends in a checksum. It names the
 
 The limits are part of the policy, so `"   "` is refused: once trimmed, it has no grapheme cluster. The caps are not: an input longer than 1,024 bytes returns `OperationError::InputTooLarge` without being read. Size the caps from the longest input the field takes, never from the input at hand. [Rust API guide](docs/design.md) · [Resource limits](docs/guarantees.md#enforced-limits)
 
+## Use it in a validation library
+
+Applications validate fields with Zod, Pydantic, serde or a form library, so give each text field its pinned policy there: the value your code receives is then the accepted text, repairs applied, and a refusal arrives as that library's own error, one per problem, with its line, column and byte range. The adapters add no dependency to text-policy and take only pinned strings. [Use it in a validation library](docs/recipes.md#use-it-in-a-validation-library)
+
+- **JavaScript.** `tp.standardSchema(pinned, { maxInput })` is a Standard Schema, which TanStack Form takes as it is; Zod and Valibot take it inside an object through `zodTransform` and `valibotTransform`, and Hono's validator through either. [JavaScript](docs/recipes.md#javascript-zod-valibot-tanstack-form-and-hono)
+- **Python.** `Annotated[str, tp.TextPolicy(pinned, max_input=N)]` in a Pydantic model or a FastAPI body; called directly in a Django form's `clean_<field>`. [Python](docs/recipes.md#python-pydantic-fastapi-and-django)
+- **Rust.** `text_policy::field::Field`, with a serde newtype to copy, for serde_json and an axum `Json` extractor. [Rust](docs/recipes.md#rust-serde-and-axum)
+
 ## What is stable
 
 - **Admission is stable.** Editions, `PolicyBuilder`, `Policy::parse` and `Policy::admit`, `Options`, `Input`, and everything an admission returns: `Accepted`, `Refused`, the repair ledger and the locations. These are the first release's compatibility promise. The C library's admission interface, ABI version 1.0, offers the same operations to C, Python and JavaScript. [Operations by tier](docs/guarantees.md#stability-tiers) · [C, Python and WebAssembly](../text-policy-ffi/README.md)
