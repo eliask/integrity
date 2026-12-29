@@ -1449,7 +1449,7 @@ fn conditional_delegation_with_zs_edge_whitespace_rules() {
         assert_rules_only(
             &prose_latin,
             &format!("a{ch}"),
-            &[RuleId::CONTROLS_EXCEPT_LF],
+            &[RuleId::CONTROLS_EXCEPT_TAB_LF],
         );
         assert_rules_only(
             &label_latin,

@@ -123,6 +123,7 @@ FIELD_TABLE_ORDER = [
     "bidi-controls",
     "direction-marks",
     "invisibles",
+    "controls-except-tab-lf",
     "controls-except-lf",
     "source-controls",
     "tag-payloads",

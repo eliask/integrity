@@ -44,14 +44,14 @@ GIT_ENV = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_TE
 # Per field: the policies it is checked under, as (name, short form, subset). A subset names
 # the samples a policy applies to; None is every sample.
 FIELDS = {
-    "person-name": [("label", "label:any:graphemes=1..64", None),
-                    ("label-latin", "label:latin-text:graphemes=1..64", "latin")],
+    "person-name": [("label", "label:any:graphemes=1..128", None),
+                    ("label-latin", "label:latin-text:graphemes=1..128", "latin")],
     "email-display-name": [("label", "label:any:graphemes=..64", None)],
     "email-subject": [("label", "label:any:graphemes=..200", None)],
     "email-body": [("prose", "prose:any:line-end-whitespace=permit", None)],
     "comment": [("prose", "prose:any:line-end-whitespace=permit", None)],
     "post-body": [("prose", "prose:any:line-end-whitespace=permit", None)],
-    "post-title": [("label", "label:any:graphemes=1..200", None)],
+    "post-title": [("label", "label:any:graphemes=1..200,styled-alphanumerics=permit", None)],
     "commit-subject": [("label", "label:any", None)],
     "commit-message": [("prose", "prose:any", None)],
     "filename": [("label", "label:any", None)],

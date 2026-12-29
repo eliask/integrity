@@ -112,13 +112,13 @@ def digest_vector(domain, value):
 # whether it has a repair, every exact pack ID (@1) and the three presets.
 REPAIRABLE = {
     "apostrophe-variants@1": True, "bidi-controls@1": False, "blank-substitutes@1": False, "blank@1": False,
-    "controls-except-lf@1": False, "controls-except-tab-lf@1": False, "controls@1": False, "cr@1": True,
+    "controls-except-lf@1": True, "controls-except-tab-lf@1": False, "controls@1": False, "cr@1": True,
     "detached-marks@1": False, "direction-marks@1": True, "emoji@1": False,
     "excessive-marks@1": False, "hyphen-variants@1": True, "invisibles@1": False,
     "latin-ligatures@1": True, "line-breaks@1": False, "line-end-whitespace@1": True, "mixed-script-words@1": False,
     "non-nfc@1": True, "nonstandard-separators@1": False, "object-replacements@1": False,
     "outer-whitespace@1": True, "paste-debris@1": True, "private-use@1": False,
-    "repeated-spaces@1": False, "replacement-characters@1": False, "soft-hyphens@1": True, "source-controls@1": False, "space-variants@1": True,
+    "repeated-spaces@1": True, "replacement-characters@1": False, "soft-hyphens@1": True, "source-controls@1": False, "space-variants@1": True,
     "styled-alphanumerics@1": False, "tag-payloads@1": False, "unassigned@1": False,
     "width-forms@1": False, "word-joiners@1": True,
 }
@@ -180,22 +180,22 @@ def split_repertoire(items):
     return ascii_sorted(set(packs)) + canonicalize_spans(spans)
 UNITS = ["bytes", "scalars", "utf16", "graphemes"]
 COMMON_REJECTS = [
-    "tag-payloads@1", "bidi-controls@1", "invisibles@1", "controls-except-lf@1",
+    "tag-payloads@1", "bidi-controls@1", "invisibles@1",
     "nonstandard-separators@1", "private-use@1", "unassigned@1", "excessive-marks@1",
     "detached-marks@1", "object-replacements@1", "replacement-characters@1",
 ]
-# prose keeps the author's spaces, hyphens and soft hyphens; label folds them.
+# prose keeps the author's tabs, spaces, hyphens and soft hyphens; label folds them.
 PASTE_REPAIRS = ["cr@1", "paste-debris@1"]
 FOLDS = ["soft-hyphens@1", "space-variants@1", "hyphen-variants@1"]
 PRESETS = {
     "prose": {
-        **dict.fromkeys(COMMON_REJECTS, "reject"),
+        **dict.fromkeys([*COMMON_REJECTS, "controls-except-tab-lf@1"], "reject"),
         **dict.fromkeys([*PASTE_REPAIRS, "line-end-whitespace@1", "non-nfc@1"], "repair"),
     },
     "label": {
         **dict.fromkeys(
             [
-                *COMMON_REJECTS, "line-breaks@1", "repeated-spaces@1", "blank@1",
+                *COMMON_REJECTS, "line-breaks@1", "blank@1",
                 "styled-alphanumerics@1", "mixed-script-words@1", "blank-substitutes@1",
                 "direction-marks@1",
             ],
@@ -204,7 +204,7 @@ PRESETS = {
         **dict.fromkeys(
             [
                 *PASTE_REPAIRS, *FOLDS, "outer-whitespace@1", "latin-ligatures@1", "apostrophe-variants@1",
-                "non-nfc@1", "word-joiners@1",
+                "non-nfc@1", "word-joiners@1", "controls-except-lf@1", "repeated-spaces@1",
             ],
             "repair",
         ),

@@ -4,7 +4,7 @@ A field's policy is a preset's rule map plus a repertoire, length limits and any
 
 ## Field profiles
 
-`prose` assumes that each line feed (LF) makes a line break and that whitespace at a line end is disposable. It keeps spacing within lines and the author's choices about where words and numbers may break: no-break and typographic spaces, the hyphens U+2010 and U+2011, soft hyphens, which a browser honours in a narrow column, and word joiners between two characters. `label` assumes compact single-line display that trims the edges and shows one space between words. It replaces the space and hyphen variants with ASCII, deletes soft hyphens and word joiners, refuses direction marks, which control reading order, and refuses non-empty text that only looks blank; an empty result passes unless the policy sets a minimum length.
+`prose` assumes that each line feed (LF) makes a line break and that whitespace at a line end is disposable. It keeps spacing within lines, tabs included, and the author's choices about where words and numbers may break: no-break and typographic spaces, the hyphens U+2010 and U+2011, soft hyphens, which a browser honours in a narrow column, and word joiners between two characters. `label` assumes compact single-line display that trims the edges and shows one space between words. It replaces the space and hyphen variants with ASCII, writes one space for a tab or a run of spaces, deletes soft hyphens and word joiners, refuses direction marks, which control reading order, and refuses non-empty text that only looks blank; an empty result passes unless the policy sets a minimum length.
 
 `source` checks literal source text: the bytes of a file or a code review as they are stored. It cannot tell an identifier from a string or a comment, so it refuses everything a reviewer cannot see or that changes what is shown, wherever it stands:
 
@@ -50,9 +50,13 @@ A preset refuses or repairs only what its rules name. Ordinary typography that l
   - **Review.** Nothing.
   - **To change it.** The same as curly quotes.
 - **Two spaces in a row**: `a  b`
-  - **Presets.** `prose`: Passes. `label`: Refuses (`repeated-spaces`). `source`: Passes.
+  - **Presets.** `prose`: Passes. `label`: Removes U+0020 (`repeated-spaces`). `source`: Passes.
   - **Review.** Notes: repeated spaces.
   - **To change it.** `repeated-spaces=reject`.
+- **A tab inside a line**: `a\u{0009}b`
+  - **Presets.** `prose`: Passes. `label`: Repairs to `a b` (`controls-except-lf`). `source`: Passes.
+  - **Review.** Notes: tab.
+  - **To change it.** `controls-except-lf=reject` refuses it in any field.
 - **A no-break space, as in 10 000**: `10\u{00A0}000`
   - **Presets.** `prose`: Passes. `label`: Repairs to `10 000` (`space-variants`). `source`: Passes.
   - **Review.** Notes: space variant.
@@ -218,11 +222,11 @@ A preset refuses or repairs only what its rules name. Ordinary typography that l
   - **Review.** Warns: byte-order mark before #!.
   - **To change it.** Save the script without the signature.
 - **A form feed alone on its line, as a page break**: `a\u{000A}\u{000C}\u{000A}b`
-  - **Presets.** `prose`: Refuses (`controls-except-lf`). `label`: Refuses (`controls-except-lf`, `line-breaks`). `source`: Passes.
+  - **Presets.** `prose`: Refuses (`controls-except-tab-lf`). `label`: Refuses (`controls-except-lf`, `line-breaks`). `source`: Passes.
   - **Review.** Warns: control character.
   - **To change it.** `source-controls` passes it; the other control rules refuse it.
 - **A form feed with text on its line**: `a\u{000C}b`
-  - **Presets.** `prose`: Refuses (`controls-except-lf`). `label`: Refuses (`controls-except-lf`, `line-breaks`). `source`: Refuses (`source-controls`).
+  - **Presets.** `prose`: Refuses (`controls-except-tab-lf`). `label`: Refuses (`controls-except-lf`, `line-breaks`). `source`: Refuses (`source-controls`).
   - **Review.** Warns: control character.
   - **To change it.** Refused by every preset.
 <!-- END GENERATED: preset-matrix -->
@@ -270,7 +274,8 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 - **`bidi-controls`** (Refuses): Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. Direction marks have a separate rule.
 - **`direction-marks`** (Refuses, labels and source text only): Invisible marks that set the direction of neighboring text. Inside a value they can reorder what is shown, so a file name ending in .exe can read as .png in a right-to-left context; at the start of a file one can turn a whole paragraph around in a viewer.
 - **`invisibles`** (Refuses): Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.
-- **`controls-except-lf`** (Refuses, prose and labels only): Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass.
+- **`controls-except-tab-lf`** (Refuses, prose only): Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs and line breaks pass.
+- **`controls-except-lf`** (Repairs, labels only): Control characters such as tab, escape or Ctrl+C, which terminals and programs can treat as commands. Line feeds pass. Repair replaces each tab with a space and still refuses the other control characters.
 - **`source-controls`** (Refuses, source text only): Control characters such as escape or Ctrl+C, which terminals and programs can treat as commands. Tabs, line breaks and a page break alone on its line pass.
 - **`tag-payloads`** (Refuses): Hidden text written in invisible tag characters, which software reads but people cannot see. The three RGI subdivision flags (England, Scotland and Wales), built from these characters, still pass.
 - **`private-use`** (Refuses, prose and labels only): Characters whose look depends on a particular font or app, so readers elsewhere see something else.
@@ -285,7 +290,7 @@ Inspect legal name records without repairs to keep their exact spelling. On refu
 - **`line-end-whitespace`** (Repairs, prose only): Spaces or tabs at line ends, which the display hides and which can carry hidden data. Repair trims them.
 - **`outer-whitespace`** (Repairs, labels only): Spaces and line breaks around a label, which the display discards and which can carry hidden data. Repair trims them.
 - **`line-breaks`** (Refuses, labels only): Line breaks, which a one-line label cannot show and which can make one entry look like several.
-- **`repeated-spaces`** (Refuses, labels only): Runs of two or more spaces inside a label, which display as one space and can carry hidden data.
+- **`repeated-spaces`** (Repairs, labels only): Runs of two or more spaces inside a label, which display as one space and can carry hidden data. Repair replaces each run with one space.
 - **`styled-alphanumerics`** (Refuses, labels only): Letters and digits in encoded styles, such as bold A or circled 1, which filters can miss and screen readers read poorly.
 - **`mixed-script-words`** (Refuses, labels only): Words that mix writing systems to pass as another word, such as paypal with a Cyrillic a.
 <!-- END TABLE: field-rules -->
@@ -434,7 +439,7 @@ The rule does not catch a Thai, Lao, Khmer or Myanmar lookalike at the very star
 
 Choose one action per rule: reject, repair or permit. A rule without an action permits. The repertoire is unrestricted unless you select packs. `build` returns a `BuildError` for an empty pack list, a repair requested for a rule without one, an out-of-range or inverted limit, and a rule or pack whose Cargo feature the build leaves out. [Length limits](#length-limits)
 
-After bounding the input, the profile runs selected repairs in order from `cr` through `soft-hyphens`, `direction-marks`, `paste-debris`, `word-joiners`, `space-variants`, `hyphen-variants`, `line-end-whitespace`, `outer-whitespace`, `latin-ligatures` and `apostrophe-variants`. This handles line endings and paste characters before line-end and outer trimming. The candidate guard then evaluates every rejected rule and the selected repertoire on that post-repair candidate before NFC; raw pre-repair input has no separate rule guard. In particular, `controls-except-lf` checks the post-repair candidate (so `label` `outer-whitespace` trims edge TAB before `controls-except-lf` runs, while interior TAB is refused). `blank` evaluates the repaired candidate. Trimming three spaces produces an empty string, which does not match `blank`. For a required label, set a final minimum of one grapheme. Keep `blank` to refuse non-empty blank-looking values that meet the minimum. The output after NFC must pass every rule. [Pipeline and result](design.md)
+After bounding the input, the profile runs selected repairs in order from `cr` through `controls-except-lf`, `soft-hyphens`, `direction-marks`, `paste-debris`, `word-joiners`, `space-variants`, `hyphen-variants`, `line-end-whitespace`, `outer-whitespace`, `repeated-spaces`, `latin-ligatures` and `apostrophe-variants`. This handles line endings and paste characters before line-end and outer trimming. The candidate guard then evaluates every rejected rule and the selected repertoire on that post-repair candidate before NFC; raw pre-repair input has no separate rule guard. In particular, `label` repairs each tab to a space with `controls-except-lf`, whose other matches the candidate guard refuses as a rejected rule's, and then `repeated-spaces` writes one space for each run that is left. `blank` evaluates the repaired candidate. Trimming three spaces produces an empty string, which does not match `blank`. For a required label, set a final minimum of one grapheme. Keep `blank` to refuse non-empty blank-looking values that meet the minimum. The output after NFC must pass every rule. [Pipeline and result](design.md)
 
 At the check that fails, every match of every rejected rule is a violation, so overlapping rules each report their own matches at the same place: a right-to-left override counts once under `bidi-controls` and once under `invisibles`. [Refusals](../spec/core-1.md#refusals)
 
@@ -465,8 +470,9 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
 - **`controls-except-tab-lf`**: Unicode control scalars (Cc) other than horizontal tab (U+0009), LF (U+000A), and CR paired in CRLF
   - **Location.** Each matched scalar. For example, `"a\rb"` at `[1,2)`.
   - **Data.** Unicode 18.0.0
-- **`controls-except-lf`**: Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C
+- **`controls-except-lf`**: Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C; the repair replaces each tab with one U+0020 SPACE, and the other control characters stay refused
   - **Location.** Each matched scalar. For example, `"a\tb"` at `[1,2)`.
+  - **Repair.** Replaces each tab with a space and still refuses the other control characters
   - **Data.** Unicode 18.0.0
 - **`styled-alphanumerics`**: Letters and digits with compatibility tags <font>, <super>, <sub>, <circle>, or <square>, the Roman numerals U+2160 to U+217F, and the parenthesized, bracketed and punctuated letters and digits U+2474 to U+24B5, U+1F100 to U+1F10A and U+1F110 to U+1F12A, except the compatibility characters the writing-system packs admit as ordinary text: the superscript and subscript digits, as in m U+00B2 and CO U+2082, the ordinal and modifier letters of CLDR exemplars, such as U+1D49 in 1er, and U+00AA, U+00BA, U+2122 and U+2139
   - **Location.** Each matched scalar. For example, `"\u{1D400}b"` at `[0,4)`.
@@ -528,8 +534,9 @@ CLDR is Unicode's Common Locale Data Repository. Its region and subdivision code
   - **Location.** The leading run and the trailing run; a text made solely of those characters is one run. For example, `"  a"` at `[0,2)`.
   - **Repair.** Trims them
   - **Data.** Unicode 18.0.0
-- **`repeated-spaces`**: Runs of two or more consecutive horizontal whitespace characters
+- **`repeated-spaces`**: Runs of two or more consecutive horizontal whitespace characters; the repair writes one U+0020 SPACE for the run, or one U+3000 IDEOGRAPHIC SPACE for a run of ideographic spaces alone
   - **Location.** Each maximal run of two or more horizontal whitespace scalars. For example, `"a  b"` at `[1,3)`.
+  - **Repair.** Replaces each run with one space
   - **Data.** Unicode 18.0.0
 - **`detached-marks`**: Combining marks (Mn, Mc, Me) and UAX #29 extenders other than format characters, without an allowed base or complete emoji/variation sequence; U+200D between a base and its marks is passed over, and an emoji modifier (Emoji_Modifier, U+1F3FB to U+1F3FF) with no base stands as a symbol of its own, except directly after White_Space, whose grapheme cluster it extends
   - **Location.** From the first mark or extender with no base to the end of its run of marks and extenders. For example, `"\u{0301}\u{0302}a"` at `[0,4)`.
@@ -619,7 +626,7 @@ Horizontal whitespace is Unicode `White_Space` excluding LF, VT, FF, CR, U+0085,
 
 `outer-whitespace` suits single-line labels. It matches leading and trailing runs of edge whitespace (U+0009 CHARACTER TABULATION, U+000A LINE FEED, U+000D CARRIAGE RETURN and `General_Category=Zs` except U+1680 OGHAM SPACE MARK). Controls and separators at the edges (U+000B, U+000C, U+0085, U+1680, U+2028 and U+2029) are left for their own rules to refuse. A field made solely of those characters has one match.
 
-`repeated-spaces` rejects runs of two or more horizontal whitespace characters, including mixed runs such as `" \u{3000}"`. Enable it for single-spaced fields such as compact labels.
+`repeated-spaces` matches runs of two or more horizontal whitespace characters, including mixed runs such as `" \u{3000}"`. Its repair writes one space for the run, or one U+3000 for a run of ideographic spaces alone, which keeps a Japanese writer's full-width spacing: a one-line display shows any run as one space, so one space is what the reader saw. `label` repairs it; a field that keeps the writer's exact spacing, such as a legal name, refuses it. In email subjects, 31 per thousand had a run, from report generators and typing slips. `label` also writes one space for each tab, with `controls-except-lf`, which repairs tabs and still refuses the other control characters, so a tab between a product and its version becomes a space. [What field policies do to real values](evidence/corpus/fields.md)
 
 Each whitespace rule assumes a renderer, and is wrong for a destination that renders differently:
 
@@ -681,6 +688,8 @@ A variation selector after its registered base, as in U+263A U+FE0E, and one U+F
 `controls` refuses every scalar in Unicode category `Cc`, including TAB, LF, CR, DEL and the C1 controls. Use `controls-except-tab-lf` when the field needs tabs and line breaks. It allows TAB and LF, plus CR immediately before LF. A lone CR is refused at its own byte range, since a terminal prints the text after it over the start of its line. `source-controls` refuses the same controls but passes a form feed (U+000C) that is the only character of its line, between the start of the text or a line feed and a line feed, a CRLF or the end of the text: the page break the GNU coding standards ask for between the sections of a program, and which the LGPL texts use. A form feed with indentation, a trailing space, a second form feed or text on its line is refused. `source` rejects `source-controls`, so source files keep LF or CRLF line endings, tabs and page breaks. It refuses escape, backspace, NUL, DEL and the C1 controls, which terminals treat as commands. [GNU Coding Standards, formatting](https://www.gnu.org/prep/standards/html_node/Formatting.html) [Unicode character data](../../bounded-unicode/tools/ucd-18.0.0/UnicodeData.txt)
 
 Use `cr` with `controls-except-tab-lf` to require LF line endings. Repairing `cr` converts CR and CRLF before the control rule checks the candidate.
+
+`prose` rejects `controls-except-tab-lf`: tabs indent ChangeLog entries in commit messages and lay out tables and quoted text in email, so refusing them refused 27% of email bodies and 8% of commit messages in a real-data sample. `label` repairs `controls-except-lf`, whose repair writes one space for each tab, as a one-line display shows it, and leaves every other control character refused at the candidate check, where a rejected rule refuses. [What field policies do to real values](evidence/corpus/fields.md)
 
 ## Styled alphanumerics
 

@@ -733,7 +733,7 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
         text.rsplit_once(':').map(|(body, _)| body),
         Some(
             "tp1:u18.0r1:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,\
-             bytes=0..,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,\
+             bytes=0..,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,\
              emoji@1=reject,excessive-marks@1=reject,graphemes=..80,invisibles@1=reject,\
              non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,\
              paste-debris@1=repair,\
@@ -1015,7 +1015,7 @@ fn native_utf16_refusals_are_located_in_code_units() {
         json.contains(
             "{\"at\":{\"stage\":\"candidate\"},\"location\":{\"kind\":\"exact\",\"span\":[1,2]},\
              \"reason\":{\"kind\":\"rule\",\"match\":{\"classes\":[\"Cc\"],\"kind\":\"scalar\",\
-             \"name\":\"NULL\",\"scalar\":0},\"rule\":\"controls-except-lf@1\"}}"
+             \"name\":\"NULL\",\"scalar\":0},\"rule\":\"controls-except-tab-lf@1\"}}"
         ),
         "{json}"
     );

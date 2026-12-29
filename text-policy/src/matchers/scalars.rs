@@ -231,6 +231,7 @@ pub(crate) fn emit_stateless_hit(
     let event = match rule {
         RuleId::DIRECTION_MARKS | RuleId::SOFT_HYPHENS => Event::repair(span, kind, ""),
         RuleId::HYPHEN_VARIANTS => Event::repair(span, kind, "-"),
+        RuleId::CONTROLS_EXCEPT_LF if scalar == '\t' => Event::repair(span, kind, " "),
         RuleId::STYLED_ALPHANUMERICS => {
             let Some(tag) = range_value(edition.tables().styled_compatibility, scalar) else {
                 return Err(Exhaustion::Internal);

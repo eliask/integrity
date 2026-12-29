@@ -1109,7 +1109,6 @@ impl SkimBase {
                     let k = (1u64 << KILL_REVIEW_MODE_BIT)
                         | rule_bit(RuleId::CONTROLS)
                         | rule_bit(RuleId::CONTROLS_EXCEPT_LF)
-                        | rule_bit(RuleId::LINE_END_WHITESPACE)
                         | rule_bit(RuleId::OUTER_WHITESPACE)
                         | rule_bit(RuleId::REPEATED_SPACES)
                         | rule_bit(RuleId::BLANK);
@@ -1707,7 +1706,7 @@ impl CompiledSkim {
                 // derivation in unit tests).
                 let mut raw_certs = SimdCerts {
                     ascii_prose: true,
-                    ascii_source: preset == PresetId::SOURCE,
+                    ascii_source: preset != PresetId::LABEL,
                     ascii_label: true,
                     latin1_c3: true,
                     cyrillic_2b: true,
@@ -2135,7 +2134,6 @@ impl CompiledSkim {
                     let tab_ok = !flags.review_mode
                         && !flags.check_controls_all
                         && !flags.check_controls_no_lf
-                        && !flags.check_line_end_ws
                         && !flags.check_outer_ws
                         && !flags.check_repeated_sp
                         && !flags.check_blank;
@@ -3048,7 +3046,9 @@ impl CompiledSkim {
         }
     }
 
-    /// Returns `true` when `bytes` can never start a boring run (nor a failed-word continuation).
+    /// Returns `true` when `bytes` can never start a boring run (nor a failed-word continuation),
+    /// or can start one only of a line feed before spaces or tabs that end their line, which is
+    /// never worth skimming.
     #[inline(always)]
     pub(crate) fn fast_reject_prefix(&self, bytes: &[u8]) -> bool {
         let Some(&b0) = bytes.first() else {
@@ -3056,6 +3056,22 @@ impl CompiledSkim {
         };
         let certs = &self.certs;
         if b0 < 0x80 {
+            if certs.reject_space_lf && matches!(b0, b' ' | b'\t' | b'\n') {
+                // A run of spaces and tabs before LF is line-end whitespace, which the skim backs
+                // off, so a skim from its start, or from the LF before it, gives back nothing. The
+                // look ahead is bounded, so a long run is skimmed as before.
+                let from = usize::from(b0 == b'\n');
+                let rest = bytes.get(from..).unwrap_or(&[]);
+                let run = rest
+                    .iter()
+                    .take(16)
+                    .take_while(|&&b| b == b' ' || b == b'\t')
+                    .count();
+                crate::scan_meter::examined!(from + run + 1);
+                if run > 0 && rest.get(run).is_none_or(|&b| b == b'\n') {
+                    return true;
+                }
+            }
             if certs.ascii_label || certs.ascii_prose {
                 (b0 < 0x20
                     && b0 != b'\n'

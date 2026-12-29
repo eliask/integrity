@@ -137,8 +137,9 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
-pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 11] = [
+pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 13] = [
     RuleId::CR,
+    RuleId::CONTROLS_EXCEPT_LF,
     RuleId::SOFT_HYPHENS,
     RuleId::DIRECTION_MARKS,
     RuleId::PASTE_DEBRIS,
@@ -147,6 +148,7 @@ pub(crate) const PRELIMINARY_REPAIR_ORDER: [RuleId; 11] = [
     RuleId::HYPHEN_VARIANTS,
     RuleId::LINE_END_WHITESPACE,
     RuleId::OUTER_WHITESPACE,
+    RuleId::REPEATED_SPACES,
     RuleId::LATIN_LIGATURES,
     RuleId::APOSTROPHE_VARIANTS,
 ];
@@ -587,7 +589,11 @@ impl CompiledPlan {
         let mut output_matchers_after_nfc_len = 0usize;
 
         for (slot, &matcher) in ALL_MATCHERS.iter().enumerate() {
-            let is_reject = rejects[slot];
+            // `controls-except-lf` repairs only tabs, so where it repairs, its other matches
+            // refuse at the candidate as a rejected rule's do.
+            let is_reject = rejects[slot]
+                || (repairs[slot]
+                    && matches!(matcher, PolicyMatcher::Rule(RuleId::CONTROLS_EXCEPT_LF)));
             let is_postcondition = repairs[slot]
                 && !matches!(matcher, PolicyMatcher::Rule(RuleId::CR | RuleId::NON_NFC));
             if is_reject {
@@ -969,6 +975,13 @@ mod tests {
             for input in &inputs {
                 match profile.admit(input.as_str(), &FULL).unwrap() {
                     Admission::Refuse(refused) if matches!(refused.at(), CheckPoint::Repair(_)) => {
+                        continue;
+                    }
+                    // `controls-except-lf` repairs only tabs and refuses its other matches.
+                    Admission::Refuse(refused)
+                        if rule == RuleId::CONTROLS_EXCEPT_LF
+                            && refused.at() == CheckPoint::Candidate =>
+                    {
                         continue;
                     }
                     Admission::Pass(accepted) => {

@@ -221,13 +221,13 @@ Run locally, reviewdog prints each result as the SARIF JSON of that result, with
 ## Check a display name
 
 ```sh
-printf '%s' "$name" | text-inspect --policy label --limit graphemes=1..64 --write -
+printf '%s' "$name" | text-inspect --policy label --limit graphemes=1..128 --write -
 ```
 
 `label` takes one line in any writing system. It repairs what is safe to repair, such as a no-break space or spaces around the name, and refuses what is not, such as a Cyrillic letter in a Latin word, direction controls or invisible characters; the limit requires one to 64 characters. `--write` prints the accepted name alone, here `Ada Lovelace` for `\u{00A0}Ada Lovelace `, and nothing for a refusal:
 
 ```text
-<stdin>: label, modified (1 to 64 graphemes): refused: 1 place; length limits not checked
+<stdin>: label, modified (1 to 128 graphemes): refused: 1 place; length limits not checked
 <stdin>:1:1: error[mixed-script-words]: U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word
 ```
 
@@ -248,16 +248,16 @@ Your application already checks its fields with Zod, Pydantic, serde or a form l
 Each adapter takes the field's pinned `tp1:` string, never a short form, so that an edition upgrade cannot change a field without someone storing a new pin. Expand the short form once, when you configure the field, and store what it prints:
 
 ```sh
-text-inspect --print-policy-string --policy-string label:any:graphemes=1..64
+text-inspect --print-policy-string --policy-string label:any:graphemes=1..128
 ```
 
-In the examples, `DISPLAY_NAME` holds that string, `tp1:u18.0r1:any:bidi-controls@1=reject,...,word-joiners@1=repair:40688734f7f5717d` in full. Every adapter writes each problem the same way, here for a display name with a right-to-left override in it:
+In the examples, `DISPLAY_NAME` holds that string, `tp1:u18.0r1:any:bidi-controls@1=reject,...,word-joiners@1=repair:71465c40e449ef6a` in full. Every adapter writes each problem the same way, here for a display name with a right-to-left override in it:
 
 ```text
 1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1]
 ```
 
-That is the line and the column, from 1, the column counted in code points; the range in UTF-8 bytes; the words, which complete a sentence whose subject is the field; and the catalogue ID to key your translations by, since the English can change in any release. A length limit concerns the whole field and has no place: `is longer than this field allows (65 graphemes, at most 64) [limit:max]`. The adapters also give each problem as a record, with the catalogue's next step, such as "Remove the direction control: ...". A value the policy accepts costs one admission; the words are made only for a refusal. A value longer than the adapter's input cap is refused unread, as `input-too-large`. The adapters are experimental, as the one-call check they use for the words. [What each field needs](#what-each-field-needs) · [Show a refusal](../../text-policy-ffi/README.md#show-a-refusal-to-the-person-who-typed-it)
+That is the line and the column, from 1, the column counted in code points; the range in UTF-8 bytes; the words, which complete a sentence whose subject is the field; and the catalogue ID to key your translations by, since the English can change in any release. A length limit concerns the whole field and has no place: `is longer than this field allows (129 graphemes, at most 128) [limit:max]`. The adapters also give each problem as a record, with the catalogue's next step, such as "Remove the direction control: ...". A value the policy accepts costs one admission; the words are made only for a refusal. A value longer than the adapter's input cap is refused unread, as `input-too-large`. The adapters are experimental, as the one-call check they use for the words. [What each field needs](#what-each-field-needs) · [Show a refusal](../../text-policy-ffi/README.md#show-a-refusal-to-the-person-who-typed-it)
 
 The packages are not published yet: install a binding from a build ([Build the packages](../../text-policy-ffi/README.md#build-the-packages)). Install the validation libraries the way you install anything that runs in your application: exact versions with their hashes in a committed lockfile, installed with install scripts off (`npm ci --ignore-scripts`, `uv sync --locked`, `cargo build --locked`). The adapters add no package to that list.
 
@@ -405,11 +405,12 @@ The same newtype works in any framework that deserializes requests with serde. A
 
 ### What each field needs
 
-Every configuration below ran through all eight libraries above: 367 cases over 23 fields, in Finnish, French, Chinese, Arabic and Yoruba, with paste debris, decomposed accents, CRLF, outer spaces, direction overrides, a Cyrillic letter in a Latin word, an emoji sequence, too long and empty values. All eight gave the same accepted text and the same problems, each at the same place. [The fields and the cases](../../examples/integrations/fields/cases.json)
+Every configuration below ran through all eight libraries above: 369 cases over 23 fields, in Finnish, French, Chinese, Arabic and Yoruba, with paste debris, decomposed accents, CRLF, outer spaces, direction overrides, a Cyrillic letter in a Latin word, an emoji sequence, too long and empty values. All eight gave the same accepted text and the same problems, each at the same place. [The fields and the cases](../../examples/integrations/fields/cases.json)
 
-- **Display name**: `label:any:graphemes=1..64`; `label:latin-text:graphemes=1..64` for Latin letters only. Required, in any writing system.
-- **Legal name**: `label:any:graphemes=1..256` with every repairing rule set to `reject` (`apostrophe-variants`, `cr`, `hyphen-variants`, `latin-ligatures`, `non-nfc`, `outer-whitespace`, `paste-debris`, `soft-hyphens`, `space-variants`, `word-joiners`). A record must keep its exact spelling, so it tells the person what to fix instead: a decomposed `Rene\u{0301}e` is refused by `non-nfc`, not composed.
-- **Title, tag**: `label:any:graphemes=1..200`, `label:any:graphemes=1..32`. A list of tags keeps its own limits in the application, counted over the accepted tags: `["caf\u{00E9}", "cafe\u{0301}"]` holds one tag twice once both are composed.
+- **Display name**: `label:any:graphemes=1..128`; `label:latin-text:graphemes=1..128` for Latin letters only. Required, in any writing system.
+- **Legal name**: `label:any:graphemes=1..256` with every repairing rule set to `reject` (`apostrophe-variants`, `controls-except-lf`, `cr`, `hyphen-variants`, `latin-ligatures`, `non-nfc`, `outer-whitespace`, `paste-debris`, `repeated-spaces`, `soft-hyphens`, `space-variants`, `word-joiners`). A record must keep its exact spelling, so it tells the person what to fix instead: a decomposed `Rene\u{0301}e` is refused by `non-nfc`, not composed.
+- **Title**: `label:any:graphemes=1..200,styled-alphanumerics=permit`. Titles number steps with circled digits, as in Japanese how-to titles, and cite styled letters, as a title asking about a double-struck Z does, so the title keeps them; it is not an identity, so the styled-letter check, which stops a name spelled in bold or circled lookalike letters, is the one it gives up, while lookalike letters inside a word, direction marks and invisible characters are still refused. `label` stays because its repairs and the rest of its spoofing checks fit a title; `prose` with line breaks refused would also give up those.
+- **Tag**: `label:any:graphemes=1..32`, which refuses styled letters, since a tag is matched as written. A list of tags keeps its own limits in the application, counted over the accepted tags: `["caf\u{00E9}", "cafe\u{0301}"]` holds one tag twice once both are composed.
 - **Comment or CommonMark post**: `prose:any:line-end-whitespace=permit,graphemes=..10000`, which keeps the two spaces of a hard line break.
 - **Chat message, bio, postal address**: `prose:any` with their lengths, `graphemes=1..4000`, `..300` and `1..300`. A message of spaces alone is refused by a minimum of 1, since `prose` trims a line's trailing spaces.
 - **Product review**: `prose:any:graphemes=1..5000,mixed-script-words=reject`, since a lookalike letter inside a word can get spam past a word filter.
@@ -442,7 +443,7 @@ examples/integrations/run.sh
 ```
 
 ```text
-agreement: 367 cases (243 passes, 124 refusals) in 8 libraries (js-hono, js-tanstack, js-valibot, js-zod, py-django, py-fastapi, py-pydantic, rs-serde): the same in every library and as the table expects
+agreement: 369 cases (244 passes, 125 refusals) in 8 libraries (js-hono, js-tanstack, js-valibot, js-zod, py-django, py-fastapi, py-pydantic, rs-serde): the same in every library and as the table expects
 package ages: 15 pypi, 9 npm, 21 crates; all published by 2026-12-22
 ```
 
@@ -617,13 +618,13 @@ text-inspect --print-policy-string --policy prose --refuse-hidden-deletions \
 That prints this pinned policy string (19 rules, `latin-text`, under `u18.0r1`):
 
 ```text
-tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:5424e3fbb5f7b7b1
+tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0cbd333f1d7e020d
 ```
 
 - **Refuses a soft hyphen (U+00AD):**
 
   ```sh
-  PIN='tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:5424e3fbb5f7b7b1'
+  PIN='tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:0cbd333f1d7e020d'
   printf '%b' 'hand\u00ADbook\n' | text-inspect --policy-string "$PIN" -
   ```
 

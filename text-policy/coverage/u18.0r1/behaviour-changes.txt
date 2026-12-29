@@ -627,3 +627,41 @@ field/prose@1:latin-text@1 texts=0b0c0ff85e89 REPAIRS: the three apostrophe-vari
 refusal/prose@1:latin-text@1 texts=6cfb98342a57 REPAIRS: the three apostrophe-variants catalogue examples join the probe texts; latin-text refuses their accents
 field/source@1:latin-text@1 texts=d41fe40eedbf REPAIRS: the three apostrophe-variants catalogue examples join the probe texts; latin-text refuses their accents
 refusal/source@1:latin-text@1 texts=bf3cdd625ca1 REPAIRS: the three apostrophe-variants catalogue examples join the probe texts; latin-text refuses their accents
+rule/controls@1 texts=c9c1c366e403 FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+rule/controls-except-tab-lf@1 texts=abbe57751868 FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+rule/controls-except-lf@1 texts=ae317ead8a23 FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+rule/cr@1 texts=abf78a6c155b FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+rule/line-breaks@1 texts=6fe521b25356 FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+rule/repeated-spaces@1 texts=7b8f7c0b2b44 FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+rule/source-controls@1 texts=314dc97a776d FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+repertoire/arabic-script@1 texts=b5954817abdc FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+repertoire/cyrillic-text@1 texts=8c530e95e0e8 FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+repertoire/east-asian-text@1 texts=c399a473a7b0 FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+repertoire/greek-text@1 texts=817a8729545b FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+repertoire/latin-text@1 texts=c8d0f54907a3 FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+review texts=cc2982974d68 FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+field/label@1:any contexts=3e18ba97c3f9 FIELDS-FIXES: label repairs each tab to a space (controls-except-lf=repair) and each run of spaces to one (repeated-spaces=repair)
+field/label@1:any texts=23e9e856e11e FIELDS-FIXES: label repairs each tab to a space (controls-except-lf=repair) and each run of spaces to one (repeated-spaces=repair)
+field/label@1:any spellings=b9dba3d48354 FIELDS-FIXES: label repairs each tab to a space (controls-except-lf=repair) and each run of spaces to one (repeated-spaces=repair)
+refusal/label@1:any contexts=7d1965187d44 FIELDS-FIXES: label repairs each tab to a space (controls-except-lf=repair) and each run of spaces to one (repeated-spaces=repair)
+refusal/label@1:any texts=e3a822a41a0e FIELDS-FIXES: label repairs each tab to a space (controls-except-lf=repair) and each run of spaces to one (repeated-spaces=repair)
+refusal/label@1:any spellings=28f5f45e3b9a FIELDS-FIXES: label repairs each tab to a space (controls-except-lf=repair) and each run of spaces to one (repeated-spaces=repair)
+field/label@1:latin-text@1 contexts=12fa19f1fd68 FIELDS-FIXES: label repairs each tab to a space (controls-except-lf=repair) and each run of spaces to one (repeated-spaces=repair)
+field/label@1:latin-text@1 texts=8cf50bff5108 FIELDS-FIXES: label repairs each tab to a space (controls-except-lf=repair) and each run of spaces to one (repeated-spaces=repair)
+refusal/label@1:latin-text@1 contexts=d957c247c8b1 FIELDS-FIXES: label repairs each tab to a space (controls-except-lf=repair) and each run of spaces to one (repeated-spaces=repair)
+refusal/label@1:latin-text@1 texts=f6360b9fc761 FIELDS-FIXES: label repairs each tab to a space (controls-except-lf=repair) and each run of spaces to one (repeated-spaces=repair)
+refusal/label@1:latin-text@1 spellings=6d63980efdda FIELDS-FIXES: label repairs each tab to a space (controls-except-lf=repair) and each run of spaces to one (repeated-spaces=repair)
+field/prose@1:any contexts=424896a4403d FIELDS-FIXES: prose admits tabs (controls-except-tab-lf instead of controls-except-lf), and its catalogue examples changed
+field/prose@1:any texts=24ee8f76bbff FIELDS-FIXES: prose admits tabs (controls-except-tab-lf instead of controls-except-lf), and its catalogue examples changed
+refusal/prose@1:any scalars=5845be934d4a FIELDS-FIXES: prose admits tabs (controls-except-tab-lf instead of controls-except-lf), and its catalogue examples changed
+refusal/prose@1:any contexts=9e64d2aca8b3 FIELDS-FIXES: prose admits tabs (controls-except-tab-lf instead of controls-except-lf), and its catalogue examples changed
+refusal/prose@1:any texts=b0d60baf5c44 FIELDS-FIXES: prose admits tabs (controls-except-tab-lf instead of controls-except-lf), and its catalogue examples changed
+field/prose@1:latin-text@1 contexts=ba81f6e7348f FIELDS-FIXES: prose admits tabs (controls-except-tab-lf instead of controls-except-lf), and its catalogue examples changed
+field/prose@1:latin-text@1 texts=1acda686cc1e FIELDS-FIXES: prose admits tabs (controls-except-tab-lf instead of controls-except-lf), and its catalogue examples changed
+refusal/prose@1:latin-text@1 scalars=88cbc048b76e FIELDS-FIXES: prose admits tabs (controls-except-tab-lf instead of controls-except-lf), and its catalogue examples changed
+refusal/prose@1:latin-text@1 contexts=b6f92fe6e9e2 FIELDS-FIXES: prose admits tabs (controls-except-tab-lf instead of controls-except-lf), and its catalogue examples changed
+refusal/prose@1:latin-text@1 texts=64697386f915 FIELDS-FIXES: prose admits tabs (controls-except-tab-lf instead of controls-except-lf), and its catalogue examples changed
+field/source@1:any texts=c1c2e9f32921 FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+refusal/source@1:any texts=732a62fb78c3 FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+field/source@1:latin-text@1 texts=a24c48b53bd1 FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts
+refusal/source@1:latin-text@1 texts=0f2ab5a00c5e FIELDS-FIXES: catalogue examples for tabs in prose, tab and repeated-space repairs in label joined the probe texts

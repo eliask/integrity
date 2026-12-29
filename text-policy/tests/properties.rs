@@ -694,8 +694,9 @@ fn decision_monotonicity_and_output_stability_across_budgets() -> TestResult {
 }
 
 /// The repair passes in `core-1.md` "Repair priority" order.
-const REPAIR_ORDER: [RuleId; 9] = [
+const REPAIR_ORDER: [RuleId; 11] = [
     RuleId::CR,
+    RuleId::CONTROLS_EXCEPT_LF,
     RuleId::SOFT_HYPHENS,
     RuleId::DIRECTION_MARKS,
     RuleId::PASTE_DEBRIS,
@@ -703,6 +704,7 @@ const REPAIR_ORDER: [RuleId; 9] = [
     RuleId::HYPHEN_VARIANTS,
     RuleId::LINE_END_WHITESPACE,
     RuleId::OUTER_WHITESPACE,
+    RuleId::REPEATED_SPACES,
     RuleId::NON_NFC,
 ];
 
@@ -1877,6 +1879,38 @@ fn reference_equivalence_normalize(preset: PresetId, input: &str) -> Result<Stri
                         segments.pop();
                     }
                     RefSegment::Break(RefBreak::Other(_)) => break,
+                }
+            }
+            // A tab is one space, and an interior run of two or more horizontal whitespace
+            // scalars is one space, or one U+3000 when the run is U+3000 alone.
+            let horizontal = |ch: char| {
+                Edition::U18
+                    .classes(ch)
+                    .contains(text_policy::Class::WhiteSpace)
+                    && !is_hard_break_scalar(ch)
+            };
+            for seg in &mut segments {
+                if let RefSegment::Body(body) = seg {
+                    let mut out = String::new();
+                    let mut run = String::new();
+                    for ch in body.chars().chain(std::iter::once('x')) {
+                        if horizontal(ch) {
+                            run.push(ch);
+                            continue;
+                        }
+                        let count = run.chars().count();
+                        if count >= 2 && run.chars().all(|c| c == '\u{3000}') {
+                            out.push('\u{3000}');
+                        } else if count >= 2 || run == "\t" {
+                            out.push(' ');
+                        } else {
+                            out.push_str(&run);
+                        }
+                        run.clear();
+                        out.push(ch);
+                    }
+                    out.pop();
+                    *body = out;
                 }
             }
         }

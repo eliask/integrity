@@ -1,4 +1,4 @@
-//! Resumable, chunk-invariant streaming implementations of all 12 `core` repair rules plus
+//! Resumable, chunk-invariant streaming implementations of all 14 `core` repair rules plus
 //! `LineEndMarksCheck` and lazy `StreamingSegCheck`.
 //!
 //! Each repair machine emits [`RepairChunk`] events (`Keep`, `KeepRepeat`, `Edit`, `DeleteRepeat`)
@@ -23,8 +23,8 @@ use crate::matchers::core::ScalarFacts;
 use crate::matchers::{
     APOSTROPHE, Start, apostrophe_variants_trigger, cr_trigger, is_direction_mark_pub,
     is_hyphen_variant, is_latin_ligature, is_soft_hyphen, line_end_whitespace_trigger,
-    opens_apostrophe, outer_whitespace_trigger, paste_debris_trigger, space_variants_trigger,
-    word_joiners_trigger,
+    opens_apostrophe, outer_whitespace_trigger, paste_debris_trigger, repeated_spaces_trigger,
+    space_variants_trigger, word_joiners_trigger,
 };
 use crate::{Edition, Exhaustion, RuleId};
 
@@ -273,6 +273,9 @@ pub(crate) fn prelim_trigger_mask(
     if (enabled_prelim & prelim_bit(RuleId::CR)) != 0 && cr_trigger(scalar) {
         mask |= prelim_bit(RuleId::CR);
     }
+    if (enabled_prelim & prelim_bit(RuleId::CONTROLS_EXCEPT_LF)) != 0 && scalar == '\t' {
+        mask |= prelim_bit(RuleId::CONTROLS_EXCEPT_LF);
+    }
     if (enabled_prelim & prelim_bit(RuleId::SOFT_HYPHENS)) != 0 && is_soft_hyphen(scalar) {
         mask |= prelim_bit(RuleId::SOFT_HYPHENS);
     }
@@ -303,6 +306,11 @@ pub(crate) fn prelim_trigger_mask(
     {
         mask |= prelim_bit(RuleId::OUTER_WHITESPACE);
     }
+    if (enabled_prelim & prelim_bit(RuleId::REPEATED_SPACES)) != 0
+        && repeated_spaces_trigger(scalar, facts)
+    {
+        mask |= prelim_bit(RuleId::REPEATED_SPACES);
+    }
     if (enabled_prelim & prelim_bit(RuleId::LATIN_LIGATURES)) != 0
         && is_latin_ligature(edition, scalar)
     {
@@ -321,16 +329,18 @@ pub(crate) fn prelim_trigger_mask(
 pub(crate) const fn prelim_bit(rule: RuleId) -> u16 {
     match rule {
         RuleId::CR => 1 << 0,
-        RuleId::SOFT_HYPHENS => 1 << 1,
-        RuleId::DIRECTION_MARKS => 1 << 2,
-        RuleId::PASTE_DEBRIS => 1 << 3,
-        RuleId::WORD_JOINERS => 1 << 4,
-        RuleId::SPACE_VARIANTS => 1 << 5,
-        RuleId::HYPHEN_VARIANTS => 1 << 6,
-        RuleId::LINE_END_WHITESPACE => 1 << 7,
-        RuleId::OUTER_WHITESPACE => 1 << 8,
-        RuleId::LATIN_LIGATURES => 1 << 9,
-        RuleId::APOSTROPHE_VARIANTS => 1 << 10,
+        RuleId::CONTROLS_EXCEPT_LF => 1 << 1,
+        RuleId::SOFT_HYPHENS => 1 << 2,
+        RuleId::DIRECTION_MARKS => 1 << 3,
+        RuleId::PASTE_DEBRIS => 1 << 4,
+        RuleId::WORD_JOINERS => 1 << 5,
+        RuleId::SPACE_VARIANTS => 1 << 6,
+        RuleId::HYPHEN_VARIANTS => 1 << 7,
+        RuleId::LINE_END_WHITESPACE => 1 << 8,
+        RuleId::OUTER_WHITESPACE => 1 << 9,
+        RuleId::REPEATED_SPACES => 1 << 10,
+        RuleId::LATIN_LIGATURES => 1 << 11,
+        RuleId::APOSTROPHE_VARIANTS => 1 << 12,
         _ => 0,
     }
 }
@@ -537,7 +547,7 @@ impl CrRepair {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 4. PASTE_DEBRIS (metered FIFO queue for deferred Case 2 non-joiner runs)
+// 5. PASTE_DEBRIS (metered FIFO queue for deferred Case 2 non-joiner runs)
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -1157,7 +1167,7 @@ impl PasteDebrisRepair {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 5. WORD_JOINERS
+// 6. WORD_JOINERS
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -1260,7 +1270,7 @@ impl WordJoinersRepair {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 6. SPACE_VARIANTS
+// 7. SPACE_VARIANTS
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -1344,7 +1354,81 @@ impl SpaceVariantsRepair {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 11. APOSTROPHE_VARIANTS
+// 11. REPEATED_SPACES
+// ---------------------------------------------------------------------------------------------
+
+/// A run of two or more horizontal whitespace scalars becomes one space, or one ideographic space
+/// when the run holds nothing else. The run is held as its bounds and two facts, never its bytes,
+/// since its replacement does not depend on them.
+#[derive(Clone, Copy)]
+pub(crate) struct RepeatedSpacesRepair {
+    /// `(start, end, last scalar, count, every scalar U+3000)`.
+    run: Option<(u64, u64, char, u64, bool)>,
+}
+
+impl RepeatedSpacesRepair {
+    pub(crate) const fn new() -> Self {
+        Self { run: None }
+    }
+
+    #[inline]
+    pub(crate) const fn is_idle(&self) -> bool {
+        self.run.is_none()
+    }
+
+    fn flush(
+        &mut self,
+        acct: &mut Accounting<'_>,
+        emit: &mut RepairSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        match self.run.take() {
+            None => Ok(()),
+            Some((start, _, last, 1, _)) => emit_keep_char(start, last, acct, emit),
+            Some((start, end, last, _, ideographic)) => {
+                let one = if ideographic { "\u{3000}" } else { " " };
+                emit_edit(start, end, Some(last), one, acct, emit)
+            }
+        }
+    }
+
+    pub(crate) fn push_scalar(
+        &mut self,
+        scalar: char,
+        facts: ScalarFacts,
+        in_start: u64,
+        in_end: u64,
+        acct: &mut Accounting<'_>,
+        emit: &mut RepairSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        if repeated_spaces_trigger(scalar, facts) {
+            let ideographic = scalar == '\u{3000}';
+            self.run = Some(match self.run {
+                None => (in_start, in_end, scalar, 1, ideographic),
+                Some((start, _, _, count, all)) => (
+                    start,
+                    in_end,
+                    scalar,
+                    count.saturating_add(1),
+                    all && ideographic,
+                ),
+            });
+            return Ok(());
+        }
+        self.flush(acct, emit)?;
+        emit_keep_char(in_start, scalar, acct, emit)
+    }
+
+    pub(crate) fn finish(
+        &mut self,
+        acct: &mut Accounting<'_>,
+        emit: &mut RepairSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        self.flush(acct, emit)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// 13. APOSTROPHE_VARIANTS
 // ---------------------------------------------------------------------------------------------
 
 /// An accent after a letter waits for the next scalar: a letter makes it an apostrophe.
@@ -1406,7 +1490,7 @@ impl ApostropheVariantsRepair {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 8 & 9. RLE whitespace buffer (bounds Cases 3 & 4 fail-closed against StorageAccount)
+// 9 & 10. RLE whitespace buffer (bounds Cases 3 & 4 fail-closed against StorageAccount)
 // ---------------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy)]
@@ -1859,7 +1943,7 @@ impl OuterWhitespaceRepair {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 11. NON_NFC (zero-alloc single NFC_QC=Yes starter bypass + metered Case 1 buffer)
+// 14. NON_NFC (zero-alloc single NFC_QC=Yes starter bypass + metered Case 1 buffer)
 // ---------------------------------------------------------------------------------------------
 
 pub(crate) struct NonNfcRepair {
@@ -2084,6 +2168,7 @@ impl NonNfcRepair {
 
 pub(crate) enum PrelimRepair {
     Cr(CrRepair),
+    Tabs,
     SoftHyphens,
     DirectionMarks,
     PasteDebris,
@@ -2092,6 +2177,7 @@ pub(crate) enum PrelimRepair {
     HyphenVariants,
     LineEndWhitespace(LineEndWhitespaceRepair),
     OuterWhitespace(OuterWhitespaceRepair),
+    RepeatedSpaces(RepeatedSpacesRepair),
     LatinLigatures(Edition),
     ApostropheVariants(ApostropheVariantsRepair),
 }
@@ -2100,6 +2186,7 @@ impl PrelimRepair {
     pub(crate) fn new(edition: Edition, rule: RuleId, _start_mode: Start) -> Option<Self> {
         Some(match rule {
             RuleId::CR => Self::Cr(CrRepair::new()),
+            RuleId::CONTROLS_EXCEPT_LF => Self::Tabs,
             RuleId::SOFT_HYPHENS => Self::SoftHyphens,
             RuleId::DIRECTION_MARKS => Self::DirectionMarks,
             RuleId::PASTE_DEBRIS => Self::PasteDebris,
@@ -2110,6 +2197,7 @@ impl PrelimRepair {
                 Self::LineEndWhitespace(LineEndWhitespaceRepair::new(edition))
             }
             RuleId::OUTER_WHITESPACE => Self::OuterWhitespace(OuterWhitespaceRepair::new()),
+            RuleId::REPEATED_SPACES => Self::RepeatedSpaces(RepeatedSpacesRepair::new()),
             RuleId::LATIN_LIGATURES => Self::LatinLigatures(edition),
             RuleId::APOSTROPHE_VARIANTS => {
                 Self::ApostropheVariants(ApostropheVariantsRepair::new(edition))
@@ -2128,7 +2216,9 @@ impl PrelimRepair {
             Self::ApostropheVariants(m) => m.is_idle(),
             Self::LineEndWhitespace(m) => m.is_idle(),
             Self::OuterWhitespace(m) => m.is_idle(),
-            Self::SoftHyphens
+            Self::RepeatedSpaces(m) => m.is_idle(),
+            Self::Tabs
+            | Self::SoftHyphens
             | Self::DirectionMarks
             | Self::HyphenVariants
             | Self::LatinLigatures(_) => true,
@@ -2149,6 +2239,13 @@ impl PrelimRepair {
     ) -> Result<(), Exhaustion> {
         match self {
             Self::Cr(m) => m.push_scalar(scalar, in_start, in_end, acct, emit),
+            Self::Tabs => {
+                if scalar == '\t' {
+                    emit_edit(in_start, in_end, Some(scalar), " ", acct, emit)
+                } else {
+                    emit_keep_char(in_start, scalar, acct, emit)
+                }
+            }
             Self::SoftHyphens => {
                 if is_soft_hyphen(scalar) {
                     emit_edit(in_start, in_end, Some(scalar), "", acct, emit)
@@ -2185,6 +2282,7 @@ impl PrelimRepair {
                 m.push_scalar(scalar, facts, in_start, in_end, acct, emit, on_conflict)
             }
             Self::OuterWhitespace(m) => m.push_scalar(scalar, facts, in_start, in_end, acct, emit),
+            Self::RepeatedSpaces(m) => m.push_scalar(scalar, facts, in_start, in_end, acct, emit),
             Self::ApostropheVariants(m) => m.push_scalar(
                 scalar,
                 facts,
@@ -2232,7 +2330,9 @@ impl PrelimRepair {
             Self::ApostropheVariants(m) => m.finish(acct, emit),
             Self::LineEndWhitespace(m) => m.finish(acct, emit, on_conflict),
             Self::OuterWhitespace(m) => m.finish(acct, emit),
-            Self::SoftHyphens
+            Self::RepeatedSpaces(m) => m.finish(acct, emit),
+            Self::Tabs
+            | Self::SoftHyphens
             | Self::DirectionMarks
             | Self::HyphenVariants
             | Self::LatinLigatures(_) => Ok(()),

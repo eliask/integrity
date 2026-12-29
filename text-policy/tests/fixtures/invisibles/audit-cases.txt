@@ -36,7 +36,7 @@ W6|documented|W6n|Western|CGJ keeps acute above a ligature tie (t-s)|TUS 7.9 Com
 W7|restricted||Western|CGJ blocks the Slovak ch contraction in collation|TUS 23.2.4 Combining Grapheme Joiner, CGJ and Collation|0063 034F 0068|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 W6n|not||Western|CGJ between marks already in canonical order|near miss of W6|0074 0301 034F 0361 0073|refuse:invisibles@1|refuse:invisibles@1|refuse:invisibles@1|
 W8|documented|W8n|Western|NNBSP before ! in French|TUS 6.2.3 Space Characters, Narrow No-Break Space|0042 006F 006E 006A 006F 0075 0072 202F 0021|pass|repair:space-variants@1=0042 006F 006E 006A 006F 0075 0072 0020 0021|pass|
-W8n|not||Western|two narrow no-break spaces|near miss of W8|0042 006F 006E 006A 006F 0075 0072 202F 202F 0021|pass|refuse:repeated-spaces@1|pass|
+W8n|not||Western|two narrow no-break spaces|near miss of W8|0042 006F 006E 006A 006F 0075 0072 202F 202F 0021|pass|repair:repeated-spaces@1+space-variants@1=0042 006F 006E 006A 006F 0075 0072 0020 0021|pass|
 W9|documented|W9n|Western|WJ bracketing a thin space, no break on either side|TUS 23.2.1 Line and Word Breaking, Word Joiner|0061 2060 2009 2060 0062|pass|repair:space-variants@1+word-joiners@1=0061 0020 0062|refuse:word-joiners@1|
 W9n|not||Western|a thin space with a word joiner on one side only|near miss of W9|0061 2060 2009 0062|repair:paste-debris@1=0061 2009 0062|repair:paste-debris@1+space-variants@1=0061 0020 0062|refuse:invisibles@1|
 W9r|not||Western|a thin space between two runs of word joiners|near miss of W9|0061 2060 2060 2009 2060 2060 0062|repair:paste-debris@1=0061 2009 0062|repair:paste-debris@1+space-variants@1=0061 0020 0062|refuse:invisibles@1|

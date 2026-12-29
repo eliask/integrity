@@ -2572,7 +2572,7 @@ fn cli_supports_unrestricted_fields_and_flag_validation() {
     for (input, expected_rule) in [
         ("p\u{0430}ypal", "mixed-script-words"),
         ("a\u{2800}b", "blank-substitutes"),
-        ("a\tb", "controls-except-lf"),
+        ("a\u{0003}b", "controls-except-lf"),
         ("!\u{0301}", "detached-marks"),
         ("a\u{1680}b", "nonstandard-separators"),
     ] {
@@ -8158,12 +8158,12 @@ fn policy_pass_and_refusal_carry_review_note_with_reasons_in_json_jsonl_and_sari
 #[test]
 fn archival_audit_policy_pin_refuses_shy_and_mixed_script_eu_and_passes_finnish() {
     const PIN: &str = "tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,\
-        controls-except-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,\
+        controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,\
         excessive-marks@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,\
         mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,\
         object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,\
         replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,\
-        unassigned@1=reject,word-joiners@1=reject:5424e3fbb5f7b7b1";
+        unassigned@1=reject,word-joiners@1=reject:0cbd333f1d7e020d";
 
     let printed = text(&pipe(
         &[

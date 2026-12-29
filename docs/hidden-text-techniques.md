@@ -174,7 +174,7 @@ Every entry is the result of running its example, read as a file's bytes; the re
   - **Presets.** `prose`: Refuses (`private-use`). `label`: Refuses (`private-use`). `source`: Passes.
   - **Review.** Notes: private-use character.
 - **Terminal escape sequences**: `ok \u{001B}[8mhidden\u{001B}[0m`
-  - **Presets.** `prose`: Refuses (`controls-except-lf`). `label`: Refuses (`controls-except-lf`). `source`: Refuses (`source-controls`).
+  - **Presets.** `prose`: Refuses (`controls-except-tab-lf`). `label`: Refuses (`controls-except-lf`). `source`: Refuses (`source-controls`).
   - **Review.** Warns: escape character.
 - **A carriage return with no line feed after it**: `visible\u{000D}hidden`
   - **Presets.** `prose`: Repairs to `visible\u{000A}hidden` (`cr`). `label`: Refuses (`line-breaks`). `source`: Refuses (`source-controls`).

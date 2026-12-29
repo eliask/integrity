@@ -60,18 +60,18 @@ doc_target = "text-policy/docs/policies.md#writing-system-packs"
 [[fields]]
 id = "prose@1"
 title = "Multiline prose"
-summary = "For plain multiline text. Keeps spacing within lines and the author's choices about where words and numbers may break."
-description = "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves typographic spaces, hyphen variants, soft hyphens and word joiners between visible characters. For CommonMark bodies, permit line-end whitespace."
+summary = "For plain multiline text. Keeps spacing within lines, tabs included, and the author's choices about where words and numbers may break."
+description = "Assumes each line feed produces a line break and trailing whitespace is disposable. Preserves tabs, typographic spaces, hyphen variants, soft hyphens and word joiners between visible characters. For CommonMark bodies, permit line-end whitespace."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
 [[fields.examples]]
 id = "prose-multiline-pass"
 label = "Positive: multiline paragraph with normalized line ending"
 kind = "positive"
-text = "First line.\r\n  Indented  second line."
+text = "First line.\r\n  Indented  second line.\n\tTabbed line."
 expect_verdict = "pass"
-expect_accepted = "First line.\n  Indented  second line."
-note = "Preserves line breaks and interior spacing while repairing CRLF to LF."
+expect_accepted = "First line.\n  Indented  second line.\n\tTabbed line."
+note = "Preserves line breaks, tabs and interior spacing while repairing CRLF to LF."
 
 [[fields.examples]]
 id = "prose-typography-pass"
@@ -89,15 +89,15 @@ kind = "negative"
 text = "Report \u0003 final"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "controls-except-lf@1"
+expect_rule = "controls-except-tab-lf@1"
 expect_span = [7, 8]
-note = "Refuses non-LF ASCII control characters."
+note = "Refuses ASCII control characters other than tab and LF."
 
 [[fields]]
 id = "label@1"
 title = "Single-line label"
 summary = "For compact single-line titles, tags and display names. For a required value, also set a minimum length of one."
-description = "Trims outer whitespace and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, object placeholders and direction marks, which control reading order, and removes word joiners. An empty result passes unless a minimum length is set."
+description = "Trims outer whitespace, writes one space for each tab or run of spaces, and assumes compact single-line rendering. Refuses non-empty blank-looking text, blank characters that are not spaces, such as a Braille blank outside Braille, object placeholders and direction marks, which control reading order, and removes word joiners. An empty result passes unless a minimum length is set."
 doc_target = "text-policy/docs/policies.md#field-profiles"
 
 [[fields.examples]]
@@ -121,15 +121,13 @@ expect_span = [6, 7]
 note = "Refuses line breaks inside one-line labels."
 
 [[fields.examples]]
-id = "label-repeated-spaces-refuse"
-label = "Negative: consecutive interior spaces rejected"
-kind = "negative"
-text = "One  two"
-expect_verdict = "refuse"
-expect_refusal = "rule"
-expect_rule = "repeated-spaces@1"
-expect_span = [3, 5]
-note = "Refuses double interior spaces that collapse visually."
+id = "label-repeated-spaces-pass"
+label = "Positive: a tab and repeated spaces become one space"
+kind = "positive"
+text = "One  two\tthree"
+expect_verdict = "pass"
+expect_accepted = "One two three"
+note = "A one-line display shows each run as one space, so the accepted text keeps one."
 
 [[fields]]
 id = "source@1"
@@ -774,10 +772,11 @@ summary = "Control characters such as tab, escape or Ctrl+C, which terminals and
 next_step = "Replace each tab with spaces, and remove each other control character or, inside a line, put the character it stood for in its place. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
 noun = "a control character or tab"
 found = "contains a control character or tab"
-description = "Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C"
+description = "Unicode control scalars (Cc) other than line feed (U+000A), including tab and Ctrl+C; the repair replaces each tab with one U+0020 SPACE, and the other control characters stay refused"
 location = "Each matched scalar"
 witness = 'a\tb'
 witness_span = [1, 2]
+repair_effect = "replaces each tab with a space and still refuses the other control characters"
 docs_data = "Unicode 18.0.0"
 doc_target = "text-policy/docs/policies.md#control-characters"
 
@@ -800,6 +799,28 @@ expect_refusal = "rule"
 expect_rule = "controls-except-lf@1"
 expect_span = [1, 2]
 note = "Refuses terminal control characters such as U+0003 and U+001B."
+
+[[rules.examples]]
+id = "controls-except-lf-tab-repair-pass"
+label = "Positive (repair): a tab between a product and its version"
+kind = "positive"
+action = "repair"
+text = "Release notes for Widget\t2.1"
+expect_verdict = "pass"
+expect_accepted = "Release notes for Widget 2.1"
+note = "A one-line display shows the tab as a gap; one space keeps the words apart."
+
+[[rules.examples]]
+id = "controls-except-lf-repair-etx-refuse"
+label = "Negative (when repairing): Ctrl+C (U+0003) still refused"
+kind = "negative"
+action = "repair"
+text = "Widget\u00032.1"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "controls-except-lf@1"
+expect_span = [6, 7]
+note = "Only tabs have a repair; any other control character is refused as when the rule refuses."
 
 [[rules]]
 id = "styled-alphanumerics@1"
@@ -1486,10 +1507,11 @@ summary = "Runs of two or more spaces inside a label, which display as one space
 next_step = "Keep one space where there are several in a row."
 noun = "repeated spaces"
 found = "has more than one space in a row"
-description = "Runs of two or more consecutive horizontal whitespace characters"
+description = "Runs of two or more consecutive horizontal whitespace characters; the repair writes one U+0020 SPACE for the run, or one U+3000 IDEOGRAPHIC SPACE for a run of ideographic spaces alone"
 location = "Each maximal run of two or more horizontal whitespace scalars"
 witness = 'a  b'
 witness_span = [1, 3]
+repair_effect = "replaces each run with one space"
 docs_data = "Unicode 18.0.0"
 doc_target = "text-policy/docs/policies.md#copy-paste-repairs-and-spacing"
 
@@ -1501,6 +1523,16 @@ text = "a b c"
 expect_verdict = "pass"
 expect_accepted = "a b c"
 note = "Admits single spaces between tokens."
+
+[[rules.examples]]
+id = "repeated-spaces-subject-repair-pass"
+label = "Positive (repair): a report generator's double space in a subject"
+kind = "positive"
+action = "repair"
+text = "Weekly report  for June"
+expect_verdict = "pass"
+expect_accepted = "Weekly report for June"
+note = "The run displays as one space in a one-line field, so one space is what the reader saw."
 
 [[rules.examples]]
 id = "repeated-spaces-mixed-refuse"

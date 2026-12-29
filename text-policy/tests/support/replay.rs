@@ -9,8 +9,9 @@ use std::ops::Range;
 use text_policy::{Action, Policy, Repair, RepairLedger, RuleId};
 
 /// The repair passes in `core-1.md` "Repair priority" order.
-const REPAIR_ORDER: [RuleId; 9] = [
+const REPAIR_ORDER: [RuleId; 11] = [
     RuleId::CR,
+    RuleId::CONTROLS_EXCEPT_LF,
     RuleId::SOFT_HYPHENS,
     RuleId::DIRECTION_MARKS,
     RuleId::PASTE_DEBRIS,
@@ -18,6 +19,7 @@ const REPAIR_ORDER: [RuleId; 9] = [
     RuleId::HYPHEN_VARIANTS,
     RuleId::LINE_END_WHITESPACE,
     RuleId::OUTER_WHITESPACE,
+    RuleId::REPEATED_SPACES,
     RuleId::NON_NFC,
 ];
 

@@ -615,6 +615,13 @@ fn blank_runs_across_scanner_widths() {
                         ),
                         // A repair can trim the run to nothing, which is not blank.
                         Ok(Admission::Pass(accepted)) if accepted.as_str().is_empty() => {}
+                        // A pass that writes a space for each tab must fit its output in the cap
+                        // before a later pass trims it.
+                        Err(OperationError::Capacity {
+                            resource: crate::Resource::Output,
+                            ..
+                        }) if text.contains('\t')
+                            && policy.action(RuleId::CONTROLS_EXCEPT_LF) == Action::Repair => {}
                         other => panic!("{label}: expected a blank refusal, got {other:?}"),
                     }
                 }

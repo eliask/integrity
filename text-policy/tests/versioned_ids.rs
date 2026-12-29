@@ -137,6 +137,7 @@ fn pack_and_preset_ids_round_trip_and_sort_lexically() {
 fn rule_repairs_match_core_1() {
     let expected_repairs = [
         (RuleId::CR, RepairImpact::Spelling),
+        (RuleId::CONTROLS_EXCEPT_LF, RepairImpact::Layout),
         (RuleId::SOFT_HYPHENS, RepairImpact::Layout),
         (RuleId::DIRECTION_MARKS, RepairImpact::Layout),
         (RuleId::PASTE_DEBRIS, RepairImpact::Layout),
@@ -148,6 +149,7 @@ fn rule_repairs_match_core_1() {
             RepairImpact::DiscardedWhitespace,
         ),
         (RuleId::OUTER_WHITESPACE, RepairImpact::DiscardedWhitespace),
+        (RuleId::REPEATED_SPACES, RepairImpact::DiscardedWhitespace),
         (RuleId::LATIN_LIGATURES, RepairImpact::Spelling),
         (RuleId::APOSTROPHE_VARIANTS, RepairImpact::Spelling),
         (RuleId::NON_NFC, RepairImpact::Spelling),

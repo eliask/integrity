@@ -14,7 +14,7 @@ Each entry is a plain spelling and a variant that can display the same. **Kept**
 - **U+2009 THIN SPACE for a space**: plain `a b`, variant `a\u{2009}b`
   - **Presets.** `prose`: **Kept**. `label`: Repairs to the plain spelling (`space-variants`). `source`: **Kept**.
 - **Two spaces for one**: plain `a b`, variant `a  b`
-  - **Presets.** `prose`: **Kept**. `label`: Refuses (`repeated-spaces`). `source`: **Kept**.
+  - **Presets.** `prose`: **Kept**. `label`: Repairs to the plain spelling (`repeated-spaces`). `source`: **Kept**.
 - **A space at the end**: plain `ab`, variant `ab `
   - **Presets.** `prose`: Repairs to the plain spelling (`line-end-whitespace`). `label`: Repairs to the plain spelling (`outer-whitespace`). `source`: **Kept**.
 - **CRLF for LF**: plain `a\u{000A}b`, variant `a\u{000D}\u{000A}b`

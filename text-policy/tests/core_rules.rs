@@ -44,8 +44,9 @@ const OUTER_WHITESPACE: &[char] = &[
     '\u{3000}',
 ];
 
-const ALL_REPAIRS: [RuleId; 12] = [
+const ALL_REPAIRS: [RuleId; 14] = [
     RuleId::CR,
+    RuleId::CONTROLS_EXCEPT_LF,
     RuleId::SOFT_HYPHENS,
     RuleId::DIRECTION_MARKS,
     RuleId::PASTE_DEBRIS,
@@ -54,6 +55,7 @@ const ALL_REPAIRS: [RuleId; 12] = [
     RuleId::HYPHEN_VARIANTS,
     RuleId::LINE_END_WHITESPACE,
     RuleId::OUTER_WHITESPACE,
+    RuleId::REPEATED_SPACES,
     RuleId::LATIN_LIGATURES,
     RuleId::APOSTROPHE_VARIANTS,
     RuleId::NON_NFC,
@@ -767,6 +769,13 @@ impl ReferenceField {
                 .collect()
         } else if rule == RuleId::CR {
             independent_cr_matches(input)
+        } else if rule == RuleId::CONTROLS_EXCEPT_LF {
+            independent_scalar_matches(input, |c| c == '\t')
+        } else if rule == RuleId::REPEATED_SPACES {
+            independent_rule_matches(RuleId::REPEATED_SPACES, input)
+                .into_iter()
+                .map(|(r, _)| r)
+                .collect()
         } else if rule == RuleId::PASTE_DEBRIS {
             independent_paste_debris_matches(input)
         } else if rule == RuleId::DIRECTION_MARKS {
@@ -804,8 +813,14 @@ impl ReferenceField {
         for edit_span in &edits {
             let replacement = if rule == RuleId::CR {
                 "\n".to_owned()
-            } else if rule == RuleId::SPACE_VARIANTS {
+            } else if rule == RuleId::SPACE_VARIANTS || rule == RuleId::CONTROLS_EXCEPT_LF {
                 " ".to_owned()
+            } else if rule == RuleId::REPEATED_SPACES {
+                if input[edit_span.clone()].chars().all(|c| c == '\u{3000}') {
+                    "\u{3000}".to_owned()
+                } else {
+                    " ".to_owned()
+                }
             } else if rule == RuleId::HYPHEN_VARIANTS {
                 "-".to_owned()
             } else if rule == RuleId::NON_NFC {
@@ -874,12 +889,14 @@ fn reference_admit(policy: &Policy, input: &str) -> RefOutcome {
 
     for rule in [
         RuleId::CR,
+        RuleId::CONTROLS_EXCEPT_LF,
         RuleId::SOFT_HYPHENS,
         RuleId::PASTE_DEBRIS,
         RuleId::SPACE_VARIANTS,
         RuleId::HYPHEN_VARIANTS,
         RuleId::LINE_END_WHITESPACE,
         RuleId::OUTER_WHITESPACE,
+        RuleId::REPEATED_SPACES,
     ] {
         if has_repair(rule)
             && let Err(at) = field.repair(rule)
@@ -904,7 +921,10 @@ fn reference_admit(policy: &Policy, input: &str) -> RefOutcome {
                     found.push((Subject::Repertoire, Some(count)));
                 }
             }
-            if has_reject(rule) || (include_repairs && has_repair(rule)) {
+            // `controls-except-lf` repairs only tabs, so its other matches refuse at the
+            // candidate where it repairs.
+            let partial = rule == RuleId::CONTROLS_EXCEPT_LF && has_repair(rule);
+            if has_reject(rule) || partial || (include_repairs && has_repair(rule)) {
                 let count = independent_rule_matches(rule, text).len() as u64;
                 if count > 0 {
                     found.push((Subject::Rule(rule), Some(count)));
@@ -2245,16 +2265,16 @@ fn deleting_zero_width_space_exposes_a_repeated_space_run() {
         .build()
         .unwrap();
 
-    for profile in [repaired, label] {
-        let refused = refuse(&profile, input);
-        assert_eq!(refused.at(), CheckPoint::Candidate);
-        assert_eq!(witnesses(&refused), ["repeated-spaces D[1,2)[5,6)"]);
-        assert_eq!(
-            Place::location(refused.violations()[0].location()),
-            Place::Disjoint(vec![1..2, 5..6])
-        );
-        assert_eq!(refused.diagnostic().unwrap().text(), "a  b");
-    }
+    let refused = refuse(&repaired, input);
+    assert_eq!(refused.at(), CheckPoint::Candidate);
+    assert_eq!(witnesses(&refused), ["repeated-spaces D[1,2)[5,6)"]);
+    assert_eq!(
+        Place::location(refused.violations()[0].location()),
+        Place::Disjoint(vec![1..2, 5..6])
+    );
+    assert_eq!(refused.diagnostic().unwrap().text(), "a  b");
+    // `label` repairs the run the deletion exposes.
+    assert_eq!(accept(&label, input).as_str(), "a b");
 }
 
 #[test]
@@ -4298,10 +4318,12 @@ fn space_variants_fold_an_ideographic_space_outside_cjk_text() {
     ] {
         assert_eq!(accept(&label, text).as_str(), accepted, "{text:?}");
     }
-    // Two of them leave two spaces, which label refuses.
+    // Two of them leave two spaces, which label writes as one.
+    assert_eq!(accept(&label, "a\u{3000}\u{3000}b").as_str(), "a b");
+    // Two beside CJK text stay ideographic, and become one.
     assert_eq!(
-        witnesses(&refuse(&label, "a\u{3000}\u{3000}b")),
-        ["repeated-spaces E[1,7)"]
+        accept(&label, "\u{7530}\u{4E2D}\u{3000}\u{3000}\u{592A}").as_str(),
+        "\u{7530}\u{4E2D}\u{3000}\u{592A}"
     );
     let prose = PolicyBuilder::new(Edition::U18)
         .preset(PresetId::PROSE)

@@ -767,19 +767,20 @@ class = "Tabs"
 description = "A tab can expand or collapse depending on the renderer."
 example = "a\\tb"
 consequence = "The visible spacing can differ from the stored text."
-handling = "With text-policy, controls-except-lf rejects remaining tabs in `prose` and label regardless of `repertoire`."
+handling = "With text-policy, `prose` keeps tabs, which indentation and tables in messages need, and `label` writes one space for each, as a one-line display shows it (`controls-except-lf` repairs tabs and refuses the other controls); `controls-except-lf=reject` refuses them in any field."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", rule = "controls-except-lf@1" },
     { test = "text-policy/tests/field_profiles.rs::multilingual_display_name_and_prose_corpus", rule = "controls-except-lf@1" },
 ]
 checks = [
-    { args = ["--policy", "prose"], input = "a\\tb", outcome = "refuse", rule = "controls-except-lf@1" },
-    { args = ["--policy", "label"], input = "a\\tb", outcome = "refuse", rule = "controls-except-lf@1" },
+    { args = ["--policy", "prose"], input = "a\\tb", outcome = "pass", accepted = "a\\tb" },
+    { args = ["--policy", "label"], input = "a\\tb", outcome = "pass", repaired_by = "controls-except-lf@1", accepted = "a b" },
+    { args = ["--policy", "prose", "--reject", "controls-except-lf"], input = "a\\tb", outcome = "refuse", rule = "controls-except-lf@1" },
     { args = ["--policy", "label"], input = "\\tab\\t", outcome = "pass", repaired_by = "outer-whitespace@1", accepted = "ab" },
 ]
 incidents = []
-gaps = "Tabs in indentation or tabular data need another profile. Line-end or label edge trimming can remove edge tabs first."
+gaps = "A field that compares tabs with spaces, or shows them in columns, sets its own control rule."
 
 [[classes]]
 family = "Controls and layout"
@@ -849,14 +850,15 @@ class = "Repetition"
 description = "An interior run can contain multiple horizontal spaces."
 example = "a\\u{0020}\\u{0020}b"
 consequence = "A compact renderer may hide distinctions between values."
-handling = "With text-policy, `label` folds selected space variants, then rejects repeated-spaces."
+handling = "With text-policy, `label` folds selected space variants, then writes one space for each run that is left (`repeated-spaces` repairs it); `repeated-spaces=reject` refuses the run instead."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::a_run_refusal_is_the_same_beside_a_later_matcher", rule = "repeated-spaces@1" },
     { test = "text-policy/tests/field_profiles.rs::frozen_profile_boundaries_and_refusals", id = "label@1", rule = "repeated-spaces@1" },
 ]
 checks = [
-    { args = ["--policy", "label"], input = "a  b", outcome = "refuse", rule = "repeated-spaces@1" },
+    { args = ["--policy", "label"], input = "a  b", outcome = "pass", repaired_by = "repeated-spaces@1", accepted = "a b" },
+    { args = ["--policy", "label", "--reject", "repeated-spaces"], input = "a  b", outcome = "refuse", rule = "repeated-spaces@1" },
     { args = ["--policy", "prose"], input = "a  b", outcome = "pass", accepted = "a  b" },
 ]
 incidents = []
@@ -1094,13 +1096,14 @@ class = "Newly exposed violations"
 description = "An edit can make a later rule match."
 example = "a\\u{0020}\\u{200B}\\u{0020}b after deleting U+200B"
 consequence = "A candidate can violate the field even when individual edits are permitted."
-handling = "With text-policy, `label` deletes U+200B and then rejects the newly adjacent spaces under repeated-spaces."
+handling = "With text-policy, `label` deletes U+200B and then writes one space for the newly adjacent spaces under repeated-spaces; with `repeated-spaces=reject` the final check refuses them."
 status = "gate-tested"
 tests = [
     { test = "text-policy/tests/core_rules.rs::deleting_zero_width_space_exposes_a_repeated_space_run", rule = "repeated-spaces@1", scalar = "U+200B" },
 ]
 checks = [
-    { args = ["--policy", "label"], input = "a \\u{200B} b", outcome = "refuse", rule = "repeated-spaces@1" },
+    { args = ["--policy", "label"], input = "a \\u{200B} b", outcome = "pass", repaired_by = "repeated-spaces@1", accepted = "a b" },
+    { args = ["--policy", "label", "--reject", "repeated-spaces"], input = "a \\u{200B} b", outcome = "refuse", rule = "repeated-spaces@1" },
 ]
 incidents = []
 gaps = "The final check enforces the rules selected for the field."

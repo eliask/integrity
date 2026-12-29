@@ -490,11 +490,11 @@ A line ending has more than one spelling. Example: `\r\n\r`
 A tab can expand or collapse depending on the renderer. Example: `a\tb`
 
 - **Consequence.** The visible spacing can differ from the stored text.
-- **Configuration.** With text-policy, `controls-except-lf` rejects remaining tabs in `prose` and label regardless of `repertoire`.
+- **Configuration.** With text-policy, `prose` keeps tabs, which indentation and tables in messages need, and `label` writes one space for each, as a one-line display shows it (`controls-except-lf` repairs tabs and refuses the other controls); `controls-except-lf=reject` refuses them in any field.
 - **Reproducer.** Gate-tested
   - [frozen_<wbr>profile_<wbr>boundaries_<wbr>and_<wbr>refusals in field_profiles.rs](../text-policy/tests/field_profiles.rs)
   - [multilingual_<wbr>display_<wbr>name_<wbr>and_<wbr>prose_<wbr>corpus in field_profiles.rs](../text-policy/tests/field_profiles.rs)
-- **Limits.** Tabs in indentation or tabular data need another profile. Line-end or label edge trimming can remove edge tabs first.
+- **Limits.** A field that compares tabs with spaces, or shows them in columns, sets its own control rule.
 
 ### Nonbreaking spaces
 
@@ -534,7 +534,7 @@ Comparison candidates include DOMPurify, ammonia, and pinned browser rendering f
 An interior run can contain multiple horizontal spaces. Example: `a\u{0020}\u{0020}b`
 
 - **Consequence.** A compact renderer may hide distinctions between values.
-- **Configuration.** With text-policy, `label` folds selected space variants, then rejects `repeated-spaces`.
+- **Configuration.** With text-policy, `label` folds selected space variants, then writes one space for each run that is left (`repeated-spaces` repairs it); `repeated-spaces=reject` refuses the run instead.
 - **Reproducer.** Gate-tested
   - [a_<wbr>run_<wbr>refusal_<wbr>is_<wbr>the_<wbr>same_<wbr>beside_<wbr>a_<wbr>later_<wbr>matcher in core_rules.rs](../text-policy/tests/core_rules.rs)
   - [frozen_<wbr>profile_<wbr>boundaries_<wbr>and_<wbr>refusals in field_profiles.rs](../text-policy/tests/field_profiles.rs)
@@ -697,7 +697,7 @@ Removing or reordering characters can change which characters surround a joiner.
 An edit can make a later rule match. Example: `a\u{0020}\u{200B}\u{0020}b after deleting U+200B`
 
 - **Consequence.** A candidate can violate the field even when individual edits are permitted.
-- **Configuration.** With text-policy, `label` deletes U+200B and then rejects the newly adjacent spaces under `repeated-spaces`.
+- **Configuration.** With text-policy, `label` deletes U+200B and then writes one space for the newly adjacent spaces under `repeated-spaces`; with `repeated-spaces=reject` the final check refuses them.
 - **Reproducer.** Gate-tested: [deleting_<wbr>zero_<wbr>width_<wbr>space_<wbr>exposes_<wbr>a_<wbr>repeated_<wbr>space_<wbr>run in core_rules.rs](../text-policy/tests/core_rules.rs)
 - **Limits.** The final check enforces the rules selected for the field.
 
