@@ -5,7 +5,7 @@ use crate::PresetId;
 use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};
 
 /// In `RuleId::ALL` order.
-pub(crate) static RULES: [RuleText; 33] = [
+pub(crate) static RULES: [RuleText; 34] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
@@ -368,6 +368,17 @@ pub(crate) static RULES: [RuleText; 33] = [
         next_step: "Recover the original text from its source with the right encoding, since the original character is lost. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
         noun: "a replacement character",
         found: "contains a replacement character",
+    },
+    RuleText {
+        id: "apostrophe-variants@1",
+        title: "Accents typed as apostrophes",
+        summary: "An acute accent typed between two letters for an apostrophe, as in don\u{00B4}t; it reads as an apostrophe but compares and searches as different text.",
+        description: "U+00B4 ACUTE ACCENT, or U+1FFD GREEK OXIA (its NFC), where the next scalar is a letter (L*) and so is the nearest earlier scalar that is not a combining mark (M*); anywhere else the accent is itself and does not match",
+        content_label: None,
+        repair_effect: Some("replaces each with U+2019 RIGHT SINGLE QUOTATION MARK"),
+        next_step: "Replace the accent with an apostrophe (\u{2019} or ').",
+        noun: "an accent typed as an apostrophe",
+        found: "contains an accent typed as an apostrophe",
     },
 ];
 

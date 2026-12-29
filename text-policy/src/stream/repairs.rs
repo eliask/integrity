@@ -1,4 +1,4 @@
-//! Resumable, chunk-invariant streaming implementations of all 11 `core` repair rules plus
+//! Resumable, chunk-invariant streaming implementations of all 12 `core` repair rules plus
 //! `LineEndMarksCheck` and lazy `StreamingSegCheck`.
 //!
 //! Each repair machine emits [`RepairChunk`] events (`Keep`, `KeepRepeat`, `Edit`, `DeleteRepeat`)
@@ -21,9 +21,10 @@ use crate::matchers::context::{
 };
 use crate::matchers::core::ScalarFacts;
 use crate::matchers::{
-    Start, cr_trigger, is_direction_mark_pub, is_hyphen_variant, is_latin_ligature, is_soft_hyphen,
-    line_end_whitespace_trigger, outer_whitespace_trigger, paste_debris_trigger,
-    space_variants_trigger, word_joiners_trigger,
+    APOSTROPHE, Start, apostrophe_variants_trigger, cr_trigger, is_direction_mark_pub,
+    is_hyphen_variant, is_latin_ligature, is_soft_hyphen, line_end_whitespace_trigger,
+    opens_apostrophe, outer_whitespace_trigger, paste_debris_trigger, space_variants_trigger,
+    word_joiners_trigger,
 };
 use crate::{Edition, Exhaustion, RuleId};
 
@@ -257,7 +258,7 @@ fn emit_delete_repeat(
     }
 }
 
-/// Trigger mask for the 10 preliminary repair rules on one scalar.
+/// Trigger mask for the 11 preliminary repair rules on one scalar.
 #[inline]
 pub(crate) fn prelim_trigger_mask(
     edition: Edition,
@@ -307,6 +308,11 @@ pub(crate) fn prelim_trigger_mask(
     {
         mask |= prelim_bit(RuleId::LATIN_LIGATURES);
     }
+    if (enabled_prelim & prelim_bit(RuleId::APOSTROPHE_VARIANTS)) != 0
+        && apostrophe_variants_trigger(scalar)
+    {
+        mask |= prelim_bit(RuleId::APOSTROPHE_VARIANTS);
+    }
     mask
 }
 
@@ -324,6 +330,7 @@ pub(crate) const fn prelim_bit(rule: RuleId) -> u16 {
         RuleId::LINE_END_WHITESPACE => 1 << 7,
         RuleId::OUTER_WHITESPACE => 1 << 8,
         RuleId::LATIN_LIGATURES => 1 << 9,
+        RuleId::APOSTROPHE_VARIANTS => 1 << 10,
         _ => 0,
     }
 }
@@ -1337,6 +1344,68 @@ impl SpaceVariantsRepair {
 }
 
 // ---------------------------------------------------------------------------------------------
+// 11. APOSTROPHE_VARIANTS
+// ---------------------------------------------------------------------------------------------
+
+/// An accent after a letter waits for the next scalar: a letter makes it an apostrophe.
+#[derive(Clone, Copy)]
+pub(crate) struct ApostropheVariantsRepair {
+    edition: Edition,
+    pending: Option<(u64, u64, char)>,
+}
+
+impl ApostropheVariantsRepair {
+    pub(crate) const fn new(edition: Edition) -> Self {
+        Self {
+            edition,
+            pending: None,
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn is_idle(&self) -> bool {
+        self.pending.is_none()
+    }
+
+    pub(crate) fn push_scalar(
+        &mut self,
+        scalar: char,
+        facts: ScalarFacts,
+        in_start: u64,
+        in_end: u64,
+        ctx_prev_non_mark: Option<char>,
+        acct: &mut Accounting<'_>,
+        emit: &mut RepairSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        if let Some((start, end, accent)) = self.pending.take() {
+            if facts.major_category() == bounded_unicode::MajorCategory::Letter {
+                emit_edit(start, end, Some(accent), APOSTROPHE, acct, emit)?;
+            } else {
+                emit_keep_char(start, accent, acct, emit)?;
+            }
+        }
+        if apostrophe_variants_trigger(scalar) && opens_apostrophe(self.edition, ctx_prev_non_mark)
+        {
+            self.pending = Some((in_start, in_end, scalar));
+            Ok(())
+        } else {
+            emit_keep_char(in_start, scalar, acct, emit)
+        }
+    }
+
+    pub(crate) fn finish(
+        &mut self,
+        acct: &mut Accounting<'_>,
+        emit: &mut RepairSink<'_>,
+    ) -> Result<(), Exhaustion> {
+        match self.pending.take() {
+            Some((start, _, accent)) => emit_keep_char(start, accent, acct, emit),
+            None => Ok(()),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // 8 & 9. RLE whitespace buffer (bounds Cases 3 & 4 fail-closed against StorageAccount)
 // ---------------------------------------------------------------------------------------------
 
@@ -2024,6 +2093,7 @@ pub(crate) enum PrelimRepair {
     LineEndWhitespace(LineEndWhitespaceRepair),
     OuterWhitespace(OuterWhitespaceRepair),
     LatinLigatures(Edition),
+    ApostropheVariants(ApostropheVariantsRepair),
 }
 
 impl PrelimRepair {
@@ -2041,6 +2111,9 @@ impl PrelimRepair {
             }
             RuleId::OUTER_WHITESPACE => Self::OuterWhitespace(OuterWhitespaceRepair::new()),
             RuleId::LATIN_LIGATURES => Self::LatinLigatures(edition),
+            RuleId::APOSTROPHE_VARIANTS => {
+                Self::ApostropheVariants(ApostropheVariantsRepair::new(edition))
+            }
             _ => return None,
         })
     }
@@ -2052,6 +2125,7 @@ impl PrelimRepair {
             Self::PasteDebris => paste_debris.is_none_or(PasteDebrisRepair::is_idle),
             Self::WordJoiners(m) => m.is_idle(),
             Self::SpaceVariants(m) => m.is_idle(),
+            Self::ApostropheVariants(m) => m.is_idle(),
             Self::LineEndWhitespace(m) => m.is_idle(),
             Self::OuterWhitespace(m) => m.is_idle(),
             Self::SoftHyphens
@@ -2111,6 +2185,15 @@ impl PrelimRepair {
                 m.push_scalar(scalar, facts, in_start, in_end, acct, emit, on_conflict)
             }
             Self::OuterWhitespace(m) => m.push_scalar(scalar, facts, in_start, in_end, acct, emit),
+            Self::ApostropheVariants(m) => m.push_scalar(
+                scalar,
+                facts,
+                in_start,
+                in_end,
+                ctx_prev_non_mark,
+                acct,
+                emit,
+            ),
             Self::LatinLigatures(edition) => {
                 let cp = u32::from(scalar);
                 let tables = edition.tables();
@@ -2146,6 +2229,7 @@ impl PrelimRepair {
             }
             Self::WordJoiners(m) => m.finish(acct, emit),
             Self::SpaceVariants(m) => m.finish(acct, emit),
+            Self::ApostropheVariants(m) => m.finish(acct, emit),
             Self::LineEndWhitespace(m) => m.finish(acct, emit, on_conflict),
             Self::OuterWhitespace(m) => m.finish(acct, emit),
             Self::SoftHyphens

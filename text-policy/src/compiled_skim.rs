@@ -664,9 +664,10 @@ const _: () = {
     assert!(RuleId::WORD_JOINERS.index() == 30);
     assert!(RuleId::SOURCE_CONTROLS.index() == 31);
     assert!(RuleId::REPLACEMENT_CHARACTERS.index() == 32);
-    assert!(KILL_REVIEW_MODE_BIT == 33);
-    assert!(KILL_RESTRICTED_MARKS_BIT == 34);
-    assert!(KILL_MIXED_SCRIPT_BIT == 35);
+    assert!(RuleId::APOSTROPHE_VARIANTS.index() == 33);
+    assert!(KILL_REVIEW_MODE_BIT == 34);
+    assert!(KILL_RESTRICTED_MARKS_BIT == 35);
+    assert!(KILL_MIXED_SCRIPT_BIT == 36);
 };
 
 #[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
@@ -681,7 +682,8 @@ const ALL_COLD_STATEFUL_MASK: u64 = rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF)
     | rule_bit(RuleId::SPACE_VARIANTS)
     | rule_bit(RuleId::WORD_JOINERS)
     | rule_bit(RuleId::PASTE_DEBRIS)
-    | rule_bit(RuleId::INVISIBLES);
+    | rule_bit(RuleId::INVISIBLES)
+    | rule_bit(RuleId::APOSTROPHE_VARIANTS);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct BaseCerts {
@@ -2069,7 +2071,8 @@ impl CompiledSkim {
                 | rule_bit(RuleId::SPACE_VARIANTS)
                 | rule_bit(RuleId::WORD_JOINERS)
                 | rule_bit(RuleId::PASTE_DEBRIS)
-                | rule_bit(RuleId::INVISIBLES));
+                | rule_bit(RuleId::INVISIBLES)
+                | rule_bit(RuleId::APOSTROPHE_VARIANTS));
         let _ = tables;
 
         // Pre-test script range cursor for fast O(1) amortized script lookups across BMP.
@@ -5627,6 +5630,10 @@ mod tests {
             assert_eq!(
                 (pm & crate::stream::repairs::prelim_bit(RuleId::LATIN_LIGATURES)) != 0,
                 crate::matchers::is_latin_ligature(ed, ch)
+            );
+            assert_eq!(
+                (pm & crate::stream::repairs::prelim_bit(RuleId::APOSTROPHE_VARIANTS)) != 0,
+                crate::matchers::apostrophe_variants_trigger(ch)
             );
 
             // `is_delegated_to_rules_classes` consistency on Cf/Cc/White_Space.

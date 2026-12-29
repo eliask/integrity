@@ -160,6 +160,20 @@ def compatibility_table(out, unicode_data, masks, styled, emoji, allowed):
     ))
 
 
+# The accents apostrophe-variants@1 matches between two letters: U+00B4 ACUTE ACCENT and U+1FFD
+# GREEK OXIA, its only canonical equivalent, which NFC turns into it.
+APOSTROPHE_ACCENTS = (0x00B4, 0x1FFD)
+
+
+def check_apostrophe_accents(unicode_data):
+    """Fail unless U+1FFD is the one scalar whose canonical decomposition is U+00B4 alone, so NFC
+    can bring no other accent into the output after the apostrophe-variants pass."""
+    equivalents = {
+        cp for _, cp, _, _, fields in unicode_data if fields[2] == "00B4"
+    }
+    assert equivalents == set(APOSTROPHE_ACCENTS) - {0x00B4}, sorted(map(hex, equivalents))
+
+
 # The Latin ligatures of the Alphabetic Presentation Forms block that latin-ligatures repairs:
 # U+FB00 LATIN SMALL LIGATURE FF through U+FB06 LATIN SMALL LIGATURE ST.
 LATIN_LIGATURES = range(0xFB00, 0xFB07)
@@ -249,9 +263,6 @@ def transform_tables(out, unicode_data):
             return [cp]
         return [scalar for part in parts for scalar in full(part, compatibility)]
 
-    def escaped(scalars):
-        return "".join(f"\\u{{{scalar:04X}}}" for scalar in scalars)
-
     # Each scalar whose full compatibility decomposition differs from its full canonical one,
     # with the compatibility decomposition, which NFC then composes. Stored as pointer-free
     # sorted keys, monotonic UTF-8 byte offsets and one concatenated string to avoid per-entry
@@ -284,15 +295,24 @@ def transform_tables(out, unicode_data):
         else:
             out.write(f"\\u{{{code:04X}}}")
     out.write("\";\n")
-    # U+3000 IDEOGRAPHIC SPACE is <wide> too, but fold-width keeps it, as width-forms does.
+    # fold-width takes the <wide> and <narrow> forms and the <vertical> and <small> forms of
+    # punctuation and symbols, each one scalar. U+3000 IDEOGRAPHIC SPACE is <wide> too, but
+    # fold-width keeps it, as width-forms does. The <vertical> kana digraphs, such as U+309F
+    # HIRAGANA DIGRAPH YORI, map to two letters: they are letters, not presentation forms of
+    # punctuation, and fold-width keeps them.
+    categories = {cp: category for _, cp, _, category, _ in unicode_data}
     width = []
     for cp in sorted(mappings):
         tag, parts = mappings[cp]
-        if tag in ("<wide>", "<narrow>") and cp != 0x3000:
-            if len(parts) != 1:
-                raise SystemExit(f"width mapping of U+{cp:04X} is not one scalar")
-            width.append(f"('{escaped([cp])}', '{escaped(parts)}')")
-    table(out, "WIDTH", "(char, char)", width)
+        if tag in ("<vertical>", "<small>") and len(parts) != 1:
+            if not all(categories.get(part, "Cn").startswith("L") for part in parts):
+                raise SystemExit(f"{tag} mapping of U+{cp:04X} is neither one scalar nor letters")
+            continue
+        if tag in ("<wide>", "<narrow>", "<vertical>", "<small>") and cp != 0x3000:
+            if len(parts) != 1 or cp > 0xFFFF or parts[0] > 0xFFFF:
+                raise SystemExit(f"width mapping of U+{cp:04X} is not one BMP scalar")
+            width.append(f"(0x{cp:04X}, 0x{parts[0]:04X})")
+    table(out, "WIDTH", "(u16, u16)", width)
 
 
 def bitmap_pages_512(out, prefix, members, cfg):
@@ -1073,9 +1093,9 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         return None
 
     def build_base_and_kills():
-        # RuleId::ALL bit indices 0..33, plus:
-        # 33 = KILL_REVIEW_MODE_BIT, 34 = KILL_RESTRICTED_MARKS_BIT, 35 = KILL_MIXED_SCRIPT_BIT.
-        kill_bits = 36
+        # RuleId::ALL bit indices 0..34, plus:
+        # 34 = KILL_REVIEW_MODE_BIT, 35 = KILL_RESTRICTED_MARKS_BIT, 36 = KILL_MIXED_SCRIPT_BIT.
+        kill_bits = 37
         raw0 = bytearray(65536)
         raw1 = bytearray(65536)
         kills = [{} for _ in range(kill_bits)]
@@ -1097,7 +1117,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                 continue
             if cp == 0x09:
                 raw0[cp] = raw1[cp] = 3
-                for b in (5, 7, 21, 22, 23, 26, 33):
+                for b in (5, 7, 21, 22, 23, 26, 34):
                     add_kill(b, cp)
                 continue
 
@@ -1189,7 +1209,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
             raw1[cp] = b1
 
             if b0 != 0 and b1 == 0:
-                add_kill(35, cp)  # KILL_MIXED_SCRIPT_BIT
+                add_kill(36, cp)  # KILL_MIXED_SCRIPT_BIT
 
             # Stateless rule hits
             if m & cc_bit:
@@ -1200,7 +1220,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                         add_kill(6, cp)  # CONTROLS_EXCEPT_TAB_LF
                 if cp not in (0x09, 0x0A):
                     add_kill(31, cp)  # SOURCE_CONTROLS
-                add_kill(33, cp)  # KILL_REVIEW_MODE_BIT
+                add_kill(34, cp)  # KILL_REVIEW_MODE_BIT
             if cp == 0x0D:
                 add_kill(6, cp)   # CONTROLS_EXCEPT_TAB_LF
                 add_kill(14, cp)  # CR
@@ -1230,9 +1250,9 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
             # Stateful cold triggers & review mode
             if cp in (0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029):
                 add_kill(15, cp)  # LINE_BREAKS
-                add_kill(33, cp)  # KILL_REVIEW_MODE_BIT
+                add_kill(34, cp)  # KILL_REVIEW_MODE_BIT
             if compat_notes[cp]:
-                add_kill(33, cp)  # KILL_REVIEW_MODE_BIT
+                add_kill(34, cp)  # KILL_REVIEW_MODE_BIT
             if m & tag_bit:
                 add_kill(0, cp)   # TAG_PAYLOADS
             if cp == 0x2800:
@@ -1242,6 +1262,8 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                 add_kill(20, cp)  # NONSTANDARD_SEPARATORS
             if cp in (0x00A0, 0x202F, 0x205F, 0x3000) or 0x2000 <= cp <= 0x200A:
                 add_kill(18, cp)  # SPACE_VARIANTS
+            if cp in APOSTROPHE_ACCENTS:
+                add_kill(33, cp)  # APOSTROPHE_VARIANTS
             if cp == 0x2060:
                 add_kill(30, cp)  # WORD_JOINERS
             if cp in (0xFEFF, 0x200B, 0x200C, 0x2060, 0x00AD, 0x200E, 0x200F, 0x061C):
@@ -1265,7 +1287,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
             if marks[cp]:
                 if cp == 0x20E3:
                     add_kill(1, cp)   # EMOJI
-                add_kill(34, cp)      # KILL_RESTRICTED_MARKS_BIT
+                add_kill(35, cp)      # KILL_RESTRICTED_MARKS_BIT
             else:
                 if nfd_marks[cp] > 3:
                     add_kill(25, cp)  # EXCESSIVE_MARKS
@@ -1281,7 +1303,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_ligs, check_ctrl_no_lf, check_src_ctrl, check_cr, check_lf,
         check_ws_rules, check_inv, check_debris, check_dir, check_soft,
         check_hyph, check_wj, check_sp_var, check_nonstd, check_blank_sub,
-        check_emoji, check_repl, check_pua, review_mode,
+        check_emoji, check_repl, check_pua, check_apos, review_mode,
     ):
         raw = bytearray(65536)
         for cp in range(65536):
@@ -1310,6 +1332,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                 or (check_dir and cp in (0x200E, 0x200F, 0x061C))
                 or (check_soft and cp == 0xAD)
                 or (check_hyph and cp in (0x2010, 0x2011))
+                or (check_apos and cp in APOSTROPHE_ACCENTS)
                 or (check_wj and cp == 0x2060)
                 or cp == 0xFFFC
                 or (check_repl and cp == 0xFFFD)
@@ -1435,7 +1458,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_cr=True, check_lf=False, check_ws_rules=True, check_inv=True, check_debris=True,
         check_dir=False, check_soft=False, check_hyph=False, check_wj=False, check_sp_var=False,
         check_nonstd=True, check_blank_sub=False, check_emoji=False, check_repl=True,
-        check_pua=True, review_mode=False,
+        check_pua=True, check_apos=False, review_mode=False,
     )
     # label
     label_top = build(
@@ -1444,7 +1467,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_cr=True, check_lf=True, check_ws_rules=True, check_inv=True, check_debris=True,
         check_dir=True, check_soft=True, check_hyph=True, check_wj=True, check_sp_var=True,
         check_nonstd=True, check_blank_sub=True, check_emoji=False, check_repl=True,
-        check_pua=True, review_mode=False,
+        check_pua=True, check_apos=True, review_mode=False,
     )
     # source
     source_top = build(
@@ -1453,7 +1476,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_cr=False, check_lf=False, check_ws_rules=False, check_inv=True, check_debris=False,
         check_dir=True, check_soft=True, check_hyph=False, check_wj=True, check_sp_var=False,
         check_nonstd=True, check_blank_sub=True, check_emoji=False, check_repl=False,
-        check_pua=False, review_mode=False,
+        check_pua=False, check_apos=False, review_mode=False,
     )
     # review
     review_top = build(
@@ -1462,7 +1485,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         check_cr=True, check_lf=False, check_ws_rules=True, check_inv=True, check_debris=True,
         check_dir=True, check_soft=True, check_hyph=True, check_wj=True, check_sp_var=True,
         check_nonstd=True, check_blank_sub=True, check_emoji=True, check_repl=True,
-        check_pua=True, review_mode=True,
+        check_pua=True, check_apos=False, review_mode=True,
     )
 
     cert0 = _base_certs_bits(raw0)
@@ -1553,6 +1576,7 @@ def generate(data, out):
     emoji_modifier_table(out, data)
     prepended_concatenation_mark_table(out, data)
     ligature_table(out, unicode_data)
+    check_apostrophe_accents(unicode_data)
     compatibility_table(out, unicode_data, masks, styled, emoji, allowed)
     repertoire_tables(data, out, unicode_data, masks, styled, shared_symbols, own_symbols)
     compiled_skim_tables(data, out, unicode_data, masks, styled, allowed)

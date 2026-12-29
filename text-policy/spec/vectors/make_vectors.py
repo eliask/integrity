@@ -111,7 +111,7 @@ def digest_vector(domain, value):
 # The catalogue, as policy-string-1.md and policies.md describe it: every exact rule ID (@1) with
 # whether it has a repair, every exact pack ID (@1) and the three presets.
 REPAIRABLE = {
-    "bidi-controls@1": False, "blank-substitutes@1": False, "blank@1": False,
+    "apostrophe-variants@1": True, "bidi-controls@1": False, "blank-substitutes@1": False, "blank@1": False,
     "controls-except-lf@1": False, "controls-except-tab-lf@1": False, "controls@1": False, "cr@1": True,
     "detached-marks@1": False, "direction-marks@1": True, "emoji@1": False,
     "excessive-marks@1": False, "hyphen-variants@1": True, "invisibles@1": False,
@@ -203,7 +203,7 @@ PRESETS = {
         ),
         **dict.fromkeys(
             [
-                *PASTE_REPAIRS, *FOLDS, "outer-whitespace@1", "latin-ligatures@1",
+                *PASTE_REPAIRS, *FOLDS, "outer-whitespace@1", "latin-ligatures@1", "apostrophe-variants@1",
                 "non-nfc@1", "word-joiners@1",
             ],
             "repair",

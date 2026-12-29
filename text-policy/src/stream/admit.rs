@@ -3248,7 +3248,7 @@ fn forward_input_scalar<S: AdmitSink>(
 }
 
 /// Forward a single `RepairChunk` emitted by `stages[0]` through `stages[1..]` and into `tail`.
-/// Bounded recursion depth <= `PRELIMINARY_REPAIR_ORDER.len()` (10), zero allocations, single
+/// Bounded recursion depth <= `PRELIMINARY_REPAIR_ORDER.len()` (11), zero allocations, single
 /// monomorphized helper per sink type.
 fn forward_from<S: AdmitSink>(
     edition: Edition,
@@ -3560,7 +3560,7 @@ impl<'p, S: AdmitSink> AdmitEngine<'p, S> {
 
         Self {
             edition,
-            stages: [None, None, None, None, None, None, None, None, None, None],
+            stages: [const { None }; MAX_PRELIM],
             stages_len: 0,
             paste_debris: None,
             segs: SegTable::new(),

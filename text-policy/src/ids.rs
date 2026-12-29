@@ -161,6 +161,7 @@ enum RuleIdInner {
     WordJoiners,
     SourceControls,
     ReplacementCharacters,
+    ApostropheVariants,
 }
 
 /// Opaque versioned handle identifying a catalogue rule.
@@ -206,6 +207,7 @@ impl RuleId {
     pub const WORD_JOINERS: Self = Self(RuleIdInner::WordJoiners);
     pub const SOURCE_CONTROLS: Self = Self(RuleIdInner::SourceControls);
     pub const REPLACEMENT_CHARACTERS: Self = Self(RuleIdInner::ReplacementCharacters);
+    pub const APOSTROPHE_VARIANTS: Self = Self(RuleIdInner::ApostropheVariants);
 
     /// Every catalogue rule.
     pub const ALL: &'static [Self] = &[
@@ -242,6 +244,7 @@ impl RuleId {
         Self::WORD_JOINERS,
         Self::SOURCE_CONTROLS,
         Self::REPLACEMENT_CHARACTERS,
+        Self::APOSTROPHE_VARIANTS,
     ];
 
     /// Exact versioned rule ID, such as `"emoji@1"`.
@@ -298,7 +301,8 @@ impl RuleId {
     /// Look up a rule by its exact versioned ID, such as `"emoji@1"`.
     /// Bare names return `None`; use [`RuleId::resolve`] for typed inputs.
     pub const fn from_id(id: &str) -> Option<Self> {
-        const RULES_BY_ID: [(&str, RuleId); 33] = [
+        const RULES_BY_ID: [(&str, RuleId); 34] = [
+            ("apostrophe-variants@1", RuleId::APOSTROPHE_VARIANTS),
             ("bidi-controls@1", RuleId::BIDI_CONTROLS),
             ("blank-substitutes@1", RuleId::BLANK_SUBSTITUTES),
             ("blank@1", RuleId::BLANK),
@@ -366,7 +370,8 @@ impl RuleId {
             i += 1;
         }
 
-        const RULES_BY_FAMILY: [(&str, RuleId); 33] = [
+        const RULES_BY_FAMILY: [(&str, RuleId); 34] = [
+            ("apostrophe-variants", RuleId::APOSTROPHE_VARIANTS),
             ("bidi-controls", RuleId::BIDI_CONTROLS),
             ("blank", RuleId::BLANK),
             ("blank-substitutes", RuleId::BLANK_SUBSTITUTES),
@@ -532,7 +537,7 @@ impl RuleId {
                 id: "non-nfc@1",
                 family: "non-nfc",
                 matcher_priority: 14,
-                repair_priority: Some(11),
+                repair_priority: Some(12),
                 impact: Some(RepairImpact::Spelling),
                 deletes_hidden: false,
             },
@@ -688,6 +693,14 @@ impl RuleId {
                 impact: None,
                 deletes_hidden: false,
             },
+            RuleIdInner::ApostropheVariants => &RuleDescriptor {
+                id: "apostrophe-variants@1",
+                family: "apostrophe-variants",
+                matcher_priority: 35,
+                repair_priority: Some(11),
+                impact: Some(RepairImpact::Spelling),
+                deletes_hidden: false,
+            },
         }
     }
 
@@ -759,7 +772,7 @@ mod catalogue_growth {
 
     use super::{IndexSet, RuleId, index_set_words, priority_order};
 
-    // Catalogues far wider than today's 33 rules and 4 packs, and than the 32 rules and 8 packs
+    // Catalogues far wider than today's 34 rules and 4 packs, and than the 32 rules and 8 packs
     // the sets once held.
     const ENTRIES: usize = 150;
 

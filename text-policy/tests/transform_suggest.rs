@@ -202,6 +202,59 @@ fn a_refused_ligature_is_spelled_as_letters() {
     assert!(suggestion.spelled().is_empty());
 }
 
+/// An acute accent a pack refuses gets the repair the policy can make itself where it stands
+/// between two letters, typed for an apostrophe; where none does, nothing is suggested, since
+/// elsewhere it is the accent itself.
+#[test]
+fn a_refused_accent_between_letters_gets_the_apostrophe_repair() {
+    let latin = preset(PresetId::PROSE)
+        .into_builder()
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
+        .build()
+        .unwrap();
+    let suggestion = suggest(&latin, "don\u{00B4}t");
+    assert_eq!(suggestion.repairs(), [RuleId::APOSTROPHE_VARIANTS]);
+    assert!(suggestion.recipe().is_none() && suggestion.added().is_empty());
+    assert_eq!(*suggestion.trial(), Trial::Accepted);
+    // The repair leaves the accent at a word start, which the pack still refuses.
+    let suggestion = suggest(&latin, "don\u{00B4}t \u{00B4}a");
+    assert_eq!(suggestion.repairs(), [RuleId::APOSTROPHE_VARIANTS]);
+    assert!(matches!(suggestion.trial(), Trial::Refused(_)));
+    let suggestion = suggest(&latin, "\u{00B4}a a \u{00B4}");
+    assert!(suggestion.repairs().is_empty() && suggestion.is_empty());
+    // A policy that refuses the rule itself gets the repair too.
+    let rejecting = preset(PresetId::LABEL)
+        .into_builder()
+        .action(RuleId::APOSTROPHE_VARIANTS, Action::Reject)
+        .build()
+        .unwrap();
+    let suggestion = suggest(&rejecting, "it\u{00B4}s");
+    assert_eq!(suggestion.repairs(), [RuleId::APOSTROPHE_VARIANTS]);
+    assert_eq!(*suggestion.trial(), Trial::Accepted);
+}
+
+/// A vertical or small form of punctuation a pack refuses folds to the punctuation the pack
+/// admits; a form whose fold the pack refuses too is left to the refusal.
+#[test]
+fn a_refused_vertical_or_small_form_gets_fold_width() {
+    let east_asian = preset(PresetId::PROSE)
+        .into_builder()
+        .repertoire(Repertoire::packs(PackSet::single(PackId::EAST_ASIAN_TEXT)))
+        .build()
+        .unwrap();
+    let suggestion = suggest(&east_asian, "\u{FE35}\u{5C71}\u{7530}\u{FE36}\u{FE50}");
+    assert_eq!(suggestion.added(), [Operation::FoldWidth]);
+    assert_eq!(*suggestion.trial(), Trial::Accepted);
+    let latin = preset(PresetId::PROSE)
+        .into_builder()
+        .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
+        .build()
+        .unwrap();
+    // Halfwidth katakana folds to katakana, which latin-text refuses as well.
+    let suggestion = suggest(&latin, "a\u{FF76}");
+    assert!(suggestion.added().is_empty(), "{:?}", suggestion.added());
+}
+
 /// Past the caps the suggestion cannot check every occurrence, so it proposes nothing and says
 /// why, rather than a deletion it could not check.
 #[test]

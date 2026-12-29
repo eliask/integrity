@@ -44,7 +44,7 @@ const OUTER_WHITESPACE: &[char] = &[
     '\u{3000}',
 ];
 
-const ALL_REPAIRS: [RuleId; 11] = [
+const ALL_REPAIRS: [RuleId; 12] = [
     RuleId::CR,
     RuleId::SOFT_HYPHENS,
     RuleId::DIRECTION_MARKS,
@@ -55,6 +55,7 @@ const ALL_REPAIRS: [RuleId; 11] = [
     RuleId::LINE_END_WHITESPACE,
     RuleId::OUTER_WHITESPACE,
     RuleId::LATIN_LIGATURES,
+    RuleId::APOSTROPHE_VARIANTS,
     RuleId::NON_NFC,
 ];
 
@@ -401,6 +402,34 @@ fn independent_space_variants(input: &str) -> Vec<Range<usize>> {
     spans
 }
 
+/// Each U+00B4 or U+1FFD between two letters: the scalar after it is a letter, and so is the
+/// nearest scalar before it that is not a combining mark.
+fn independent_apostrophes(input: &str) -> Vec<Range<usize>> {
+    let letter = |c: char| {
+        matches!(
+            Edition::U18.unicode().major_category(c),
+            bounded_unicode::MajorCategory::Letter
+        )
+    };
+    let mark = |c: char| Edition::U18.unicode().is_mark(c);
+    input
+        .char_indices()
+        .filter(|&(at, c)| {
+            matches!(c, '\u{00B4}' | '\u{1FFD}')
+                && input[..at]
+                    .chars()
+                    .rev()
+                    .find(|&b| !mark(b))
+                    .is_some_and(letter)
+                && input[at + c.len_utf8()..]
+                    .chars()
+                    .next()
+                    .is_some_and(letter)
+        })
+        .map(|(at, c)| at..at + c.len_utf8())
+        .collect()
+}
+
 fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, MatchKind)> {
     let scalar_findings = |pred: fn(char) -> bool| -> Vec<(Range<usize>, MatchKind)> {
         input
@@ -464,6 +493,15 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
     }
     if rule == RuleId::HYPHEN_VARIANTS {
         return scalar_findings(|c| matches!(c, '\u{2010}' | '\u{2011}'));
+    }
+    if rule == RuleId::APOSTROPHE_VARIANTS {
+        return independent_apostrophes(input)
+            .into_iter()
+            .map(|r| {
+                let ch = input[r.clone()].chars().next().unwrap();
+                (r, scalar_kind(ch))
+            })
+            .collect();
     }
     if rule == RuleId::SOFT_HYPHENS {
         return scalar_findings(|c| c == '\u{00AD}');
@@ -1421,6 +1459,63 @@ fn mandatory_refusal_evidence_precedes_optional_reporting() {
     assert_eq!(without.violations(), full.violations());
     let with = options.with_storage_bytes(needed).with_diagnostic(true);
     assert_eq!(refuse_with(&profile, input, &with), full);
+}
+
+/// An accent between two letters is an apostrophe, marks on the first letter included; at a
+/// word start, after a space, alone or before a mark it is the accent itself.
+#[test]
+fn apostrophe_variants_repairs_an_accent_only_between_two_letters() {
+    let repair = unrestricted_policy([(RuleId::APOSTROPHE_VARIANTS, Action::Repair)]);
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .build()
+        .unwrap();
+    for (input, accepted) in [
+        ("don\u{00B4}t", "don\u{2019}t"),
+        ("it\u{00B4}s l\u{00B4}homme", "it\u{2019}s l\u{2019}homme"),
+        // A mark on the first letter is part of it, before NFC as after.
+        ("e\u{0301}\u{00B4}s", "e\u{0301}\u{2019}s"),
+        // U+1FFD is U+00B4 under NFC.
+        ("don\u{1FFD}t", "don\u{2019}t"),
+        ("\u{0434}\u{00B4}\u{0430}", "\u{0434}\u{2019}\u{0430}"),
+    ] {
+        assert_eq!(accept(&repair, input).as_str(), accepted, "{input:?}");
+        let label_accepted = accept(&label, input);
+        assert_eq!(
+            label_accepted.as_str(),
+            accepted.nfc().collect::<String>(),
+            "{input:?}"
+        );
+        assert!(
+            label_accepted
+                .repairs()
+                .iter()
+                .any(|record| record.rule() == RuleId::APOSTROPHE_VARIANTS),
+            "{input:?}"
+        );
+    }
+    for input in [
+        "\u{00B4}a",
+        "a \u{00B4}",
+        "a\u{00B4}",
+        "\u{00B4}",
+        "a \u{00B4} b",
+        "a\u{00B4}\u{00B4}b",
+        "a\u{00B4}1",
+        "1\u{00B4}a",
+        "a\u{00B4}\u{0301}b",
+        "a\u{200D}\u{00B4}b",
+        "`a\u{02BC}b",
+    ] {
+        assert_eq!(independent_apostrophes(input), [], "{input:?}");
+        assert_eq!(accept(&repair, input).as_str(), input, "{input:?}");
+    }
+    let reject = unrestricted_policy([(RuleId::APOSTROPHE_VARIANTS, Action::Reject)]);
+    assert_eq!(
+        witnesses(&refuse(&reject, "it\u{00B4}s")),
+        ["apostrophe-variants E[2,4)"]
+    );
+    assert!(passes(&reject, "\u{00B4}a a \u{00B4}"));
 }
 
 #[test]

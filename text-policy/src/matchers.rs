@@ -11,6 +11,7 @@ use std::ops::Range;
 use crate::accounting::Accounting;
 use crate::{Edition, Exhaustion, MatchKind, Repertoire, RuleId};
 
+mod apostrophes;
 mod blanks;
 #[cfg(all(test, feature = "edition-u18"))]
 mod chunk_invariance;
@@ -28,6 +29,9 @@ mod tags;
 mod whitespace;
 pub(crate) mod words;
 
+pub(crate) use apostrophes::{
+    APOSTROPHE, apostrophe_variants_trigger, is_letter, opens_apostrophe,
+};
 #[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 pub(crate) use blanks::is_blank_rendering;
 pub(crate) use context::{is_direction_mark as is_direction_mark_pub, is_regional_indicator};
