@@ -417,7 +417,7 @@ Every configuration below ran through all eight libraries above: 369 cases over 
 - **Search query**: `label:any:graphemes=..256`. It normalizes to NFC and trims; folding case, accents and lookalikes for matching is the search index's job.
 - **Filename**: `label:any:graphemes=1..,bytes=..255`, which refuses the override that makes `report\u{202E}fdp.exe` read as `reportexe.pdf`. It passes `../etc/passwd` and `CON`: path separators, `.` and `..`, and the reserved names of each system are for the application's path grammar.
 - **Commit message**: `prose:any`. **Code snippet or configuration value**: `source:any`, which changes nothing and refuses what a reviewer cannot see.
-- **Text for a language model**: `source:any` for data and the `instructions` recipe for what the operator writes. [Check text for a language model](#check-text-for-a-language-model)
+- **Text for a language model**: `source:any` for data, after the paste cleaning for a user's request, and the `instructions` recipe for what the operator writes. [Check text for a language model](#check-text-for-a-language-model)
 - **Name in an HTML input with `maxlength="20"`**: `label:any:graphemes=1..,utf16=..20`, checked in the page before the browser cuts it. A decomposed `Rene\u{0301}e Dupont-Laurent`, 21 units as typed, fits once composed.
 - **Account name**: the application's grammar, such as 3 to 32 of `a-z`, `0-9` and `_`, never repaired, and for international names a comparison under UTS #39. [Account names and identifiers](policies.md#account-names-and-identifiers)
 - **Password**: no policy that repairs. Trimming, NFC or removing a hidden character changes the secret, so the person could no longer sign in with what they typed. If you want a check, refuse and never repair, as `any:controls-except-lf=reject,line-breaks=reject` does: it passes `  correct horse  ` and a decomposed accent unchanged.
@@ -457,7 +457,7 @@ Check each piece of text by who supplied it: instructions the operator wrote und
 | --- | --- | --- |
 | Instructions the operator wrote or approved | The `instructions` recipe | Refuse until corrected or reviewed |
 | Tool names, role names and routing keys | The application's own grammar and an exact list | Refuse |
-| User requests, with whatever they paste | `source`, and the review | Refuse hidden content; show the review's warnings |
+| User requests, with whatever they paste | The cleaning below, then `source`, and the review | Refuse what is left hidden; show the review's warnings |
 | Files, retrieved documents, issue bodies, comments and tool results | `source`, and the review | Withhold refused text; show the review's warnings |
 
 The `instructions` recipe is `source` with five more rules, which refuse a Latin word with a letter of another writing system in it, styled and fullwidth letters, long runs of combining marks and private-use characters. Data may keep those; text that carries authority should not:
@@ -476,6 +476,15 @@ instructions.txt: Selected checks (16 rules): requirements met
 It is experimental and has no preset ID: store the pinned string that `--print-policy-string` gives for the same options. It refuses what ordinary mathematical, technical and East Asian writing uses, which `source` passes: fullwidth letters and punctuation, superscript and subscript digits, as in a chemical formula (a superscript two or three that ends a unit symbol, as in square metres, passes), circled digits, unit signs such as the kilogram sign and Roman numeral characters. An operator who writes instructions in Japanese leaves out `--reject width-forms`, as a deliberate part of the stored policy, and the rest are still refused. The suggested cleaning for a superscript is `--nfkc`, which writes the plain digit and so changes what the text says; the report says so.
 
 The recipe does not make text unambiguous, and neither does any preset. It refuses a Cyrillic letter inside a Latin word, but passes a whole word of lookalike letters, such as the Cyrillic spelling of `cop`, and a single Cyrillic letter standing as a word. It also keeps most choices between spellings that display alike, among them a no-break, narrow or thin space for a space, a doubled space, a hyphen or apostrophe lookalike, a variation selector after a digit or an emoji, a joiner in Persian or Arabic, and a decomposed accent for a composed one. A writer can hide bits in such choices, and a model that reads code points reads them; the review does not warn about them either. [What can still look identical after a text check](residual-choices.md) lists 28 such choices and what each preset does with them. `label` closes the most of them, but it takes one line and refuses line breaks, so no preset closes them for multi-line instructions. For those, keep the text the operator approved, have a reviewer read it as characters (`text-inspect anatomy FILE` lists each one), and hand the model the approved bytes unchanged, never a copy that someone retyped or an editor rewrote.
+
+A user's request carries what they pasted, and what a paste leaves is mostly debris: in 8,000 user turns sent to a chatbot, `source` refused 11, each for a PDF's control character where a hyphen was, as in `bio`, U+0002, `logical`, a zero-width space or byte-order mark, a soft hyphen or U+2028 LINE SEPARATOR for a line break. Clean those before the check, which then refuses only what the cleaning leaves:
+
+```sh
+text-inspect clean --policy source --repair paste-debris --repair soft-hyphens \
+  --replace U+2028+U+2029=LF --remove controls-except-tab-line-endings --write - < request.txt
+```
+
+It writes the cleaned request, or nothing for a refusal; 10 of the 11 pass after it. It deletes paste debris, soft hyphens and control characters other than tab and line endings, and writes a line feed for U+2028 and U+2029; the report names each change. It still refuses a byte-order mark inside a sentence, the eleventh, since that can be the signature of a joined file, and everything else `source` refuses: direction controls and marks, hidden tag text, invisible characters no writing system explains, word joiners, object placeholders, blank characters that are not spaces and unassigned code points. Keep files, retrieved documents and tool results uncleaned: there a change alters the data, so refuse them as below. [What field policies do to real values](evidence/corpus/fields.md)
 
 For data, run the policy and the review on the same file:
 
