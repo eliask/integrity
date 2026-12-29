@@ -5,9 +5,8 @@ hash-keyed cache and install the locked parquet reader for the container:
 
     uv run --no-project python -I text-policy/tools/fields/fields.py fetch --cache DIR
 
-Then, offline:
+Then, offline (run builds text-inspect from this checkout first):
 
-    cargo build --release --locked --offline -p text-policy --bin text-inspect
     uv run --offline --no-project python -I text-policy/tools/fields/fields.py run --cache DIR \\
         --repo-corpus DIR
 
@@ -133,8 +132,9 @@ def run(args):
     for source in sources["source"]:
         if "sha256" in source and not verify(cache, source):
             raise SystemExit(f"{source['id']}: {cache / source['sha256']} missing; run fetch")
-    if not INSPECTOR.exists():
-        raise SystemExit(f"{INSPECTOR} missing; build it first")
+    # Build here rather than trust an existing binary: a stale one gives stale verdicts silently.
+    subprocess.run(["cargo", "build", "--release", "--locked", "--offline", "-p", "text-policy",
+                    "--bin", "text-inspect"], cwd=ROOT, check=True)
     WORK.mkdir(parents=True, exist_ok=True)
     container = sources["container"]
     command = [

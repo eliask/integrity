@@ -206,9 +206,9 @@ def main():
     if EXTRACT.read_text(encoding="utf-8") != text:
         failures += 1
         print(f"{EXTRACT.relative_to(ROOT)} differs from the zip; rerun with --write and regenerate")
-    if not INSPECTOR.exists():
-        raise SystemExit(f"{INSPECTOR.relative_to(ROOT)} is missing: run "
-                         "cargo build --release --locked --offline -p text-policy --bin text-inspect")
+    # Build here rather than trust an existing binary: a stale one gives stale verdicts silently.
+    subprocess.run(["cargo", "build", "--release", "--locked", "--offline", "-p", "text-policy",
+                    "--bin", "text-inspect"], cwd=ROOT, check=True)
     failures += check_packs(found)
     if failures:
         raise SystemExit(f"{failures} unexplained difference(s)")

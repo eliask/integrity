@@ -88,7 +88,7 @@ Samples per thousand. A dot means none.
 | person-name | `label:any:graphemes=1..64` | 21000 | 998 | 0.2 | 1.3 |
 | person-name | `label:latin-text:graphemes=1..64` | 16200 | 999 | · | 0.6 |
 | post-body | `prose:any:line-end-whitespace=permit` | 6000 | 100 | 875 | 25 |
-| post-title | `label:any:graphemes=1..200` | 6000 | 996 | 2.7 | 0.8 |
+| post-title | `label:any:graphemes=1..200` | 6000 | 996 | 3.0 | 0.8 |
 | postal-address | `prose:any:graphemes=1..500` | 478 | 1000 | · | · |
 <!-- END TABLE: outcomes -->
 
@@ -285,11 +285,12 @@ Each table gives samples and samples per thousand for each outcome and rule, the
 
 | Outcome | Samples | Per thousand |
 | --- | ---: | ---: |
-| Unchanged | 5979 | 996 |
-| Repaired | 16 | 2.7 |
+| Unchanged | 5977 | 996 |
+| Repaired | 18 | 3.0 |
 | Refused | 5 | 0.8 |
 | repaired by `space-variants` | 9 | 1.5 |
 | repaired by `non-nfc` | 3 | 0.5 |
+| repaired by `apostrophe-variants` | 2 | 0.3 |
 | repaired by `soft-hyphens` | 2 | 0.3 |
 | repaired by `paste-debris` | 1 | 0.2 |
 | repaired by `word-joiners` | 1 | 0.2 |
@@ -302,6 +303,7 @@ Each table gives samples and samples per thousand for each outcome and rule, the
 | `repeated-spaces-in-label` | refused | false-refusal | 2 |
 | `ideographic-space-flattened` | repaired | wrong-repair | 7 |
 | `nfc-decomposed` | repaired | real | 3 |
+| `acute-for-apostrophe` | repaired | real | 2 |
 | `no-break-space-flattened` | repaired | real | 2 |
 | `soft-hyphens-removed` | repaired | real | 2 |
 | `paste-debris-removed` | repaired | real | 1 |
@@ -309,7 +311,7 @@ Each table gives samples and samples per thousand for each outcome and rule, the
 
 | Source | Samples | Unchanged | Repaired | Refused |
 | --- | ---: | ---: | ---: | ---: |
-| `german.stackexchange.com` | 3000 | 996 | 3.0 | 0.7 |
+| `german.stackexchange.com` | 3000 | 996 | 3.7 | 0.7 |
 | `ja.stackoverflow.com` | 3000 | 997 | 2.3 | 1.0 |
 <!-- END TABLE: field-post-title -->
 
@@ -431,6 +433,5 @@ From the root of a repository checkout, fetch the sources by hash once, then run
 
 ```sh
 uv run --no-project python -I text-policy/tools/fields/fields.py fetch --cache DIR
-cargo build --release --locked --offline -p text-policy --bin text-inspect
 uv run --offline --no-project python -I text-policy/tools/fields/fields.py run --cache DIR --repo-corpus ROOT
 ```

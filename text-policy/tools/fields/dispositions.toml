@@ -292,6 +292,14 @@ outcome = "repair"
 rule = "outer-whitespace"
 
 [[disposition]]
+id = "acute-for-apostrophe"
+kind = "real"
+note = "An acute accent typed between two letters for an apostrophe, as in can't with U+00B4, or for a closing quote with no space after it; written as U+2019."
+fields = ["post-title"]
+outcome = "repair"
+rule = "apostrophe-variants"
+
+[[disposition]]
 id = "nfc-singleton-cited"
 kind = "wrong-repair"
 note = "NFC replaces a character the text names: U+0387 GREEK ANO TELEIA in a commit about U+0387 becomes U+00B7. Canonically equivalent, but no longer the character discussed."

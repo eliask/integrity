@@ -2,7 +2,6 @@
 tests/fixtures/invisibles/audit-cases.txt occur. Offline; run from the repository root after
 fetch.py has cached the pinned archive:
 
-    cargo build --release -p text-policy --bin text-inspect --locked --offline
     uv run --offline --no-project python -I text-policy/tools/corpus/invisibles_incidence.py
 
 It writes text-policy/tests/fixtures/invisibles/incidence.tsv, which the reference page's
@@ -131,6 +130,9 @@ def main() -> None:
     if sum(per_variety.values()) != 409_836:
         raise SystemExit(f"read {sum(per_variety.values())} sentences; FLORES-200 dev and devtest have 409,836")
 
+    # Build here rather than trust an existing binary: a stale one gives stale counts silently.
+    subprocess.run(["cargo", "build", "--release", "--locked", "--offline", "-p", "text-policy",
+                    "--bin", "text-inspect"], cwd=ROOT, check=True)
     summary = json.loads(subprocess.run(
         [str(INSPECT), "facts", "--samples", str(samples), "--by", "variety", "--spans", "0", "--witnesses", "0"],
         check=True, capture_output=True,

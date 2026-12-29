@@ -122,7 +122,6 @@ The writing-system packs take the letters, spellings and punctuation of the lang
 
 ```sh
 uv run --no-project python -I text-policy/tools/lookalike/fetch.py
-cargo build --release --locked --offline -p text-policy --bin text-inspect
 uv run --offline --no-project python -I text-policy/tools/cldr/check.py
 ```
 
@@ -134,7 +133,6 @@ Run the fields check after changing a rule, pack or preset that a field uses, an
 
 ```sh
 uv run --no-project python -I text-policy/tools/fields/fields.py fetch --cache DIR
-cargo build --release --locked --offline -p text-policy --bin text-inspect
 uv run --offline --no-project python -I text-policy/tools/fields/fields.py run --cache DIR --repo-corpus ROOT
 ```
 
