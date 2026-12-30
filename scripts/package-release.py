@@ -584,6 +584,13 @@ def package_crates(commit: str) -> list[Path]:
         version = tomllib.loads((ROOT / name / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
         if version != VERSION:
             sys.exit(f"{name} is version {version}, the release {VERSION}")
+    # `cargo package` verifies each crate against the others through a temporary registry, which
+    # Cargo unpacks into CARGO_HOME and never unpacks again for the same version: a copy from an
+    # earlier run would verify today's crates against yesterday's sources. Only that registry can
+    # have put these crates there, since the build is offline, so drop them first.
+    for unpacked in (CARGO_HOME / "registry/src").glob("*/*"):
+        if unpacked.name in {f"{name}-{VERSION}" for name in CRATES} and unpacked.is_dir():
+            shutil.rmtree(unpacked)
     cargo("package", *[argument for name in CRATES for argument in ("-p", name)])
     out = RELEASE / "crates"
     crates = []
