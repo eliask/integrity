@@ -1,6 +1,7 @@
-"""Runs the shared field table through Pydantic, FastAPI and Django forms, each fed by the binding's
-field validator, and writes what each library reported, normalized, one line per case, to
-OUT/py-LIBRARY.jsonl, and the error one library shows for one case to OUT/py-LIBRARY.txt.
+"""Runs the shared field table through Pydantic, FastAPI and Django forms, each fed by the field
+validator of the installed text-policy wheel, and writes what each library reported, normalized,
+one line per case, to OUT/py-LIBRARY.jsonl, and the error one library shows for one case to
+OUT/py-LIBRARY.txt.
 
     python -I run.py REPO OUT     (REPO: the repository; OUT: a writable directory)
 """
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 REPO, OUT = Path(sys.argv[1]), Path(sys.argv[2])
-sys.path[:0] = [str(REPO / "text-policy-ffi/bindings/python"), str(Path(__file__).resolve().parent)]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import django  # noqa: E402
 from django.conf import settings  # noqa: E402

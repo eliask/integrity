@@ -3,12 +3,16 @@ name = "text-policy"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
-publish = false
-description = "Byte-preserving Unicode inspection and versioned publication profiles."
+description = "Admit, repair or refuse text under pinned, versioned Unicode policies, with the text-inspect command."
 repository = "https://github.com/eliask/integrity"
 readme = "README.md"
 # The Unicode license also applies to the data shipped with the crate.
 license = "MIT AND Unicode-3.0"
+keywords = ["unicode", "validation", "text", "sanitization", "policy"]
+categories = ["text-processing", "internationalization", "command-line-utilities"]
+# The library, the text-inspect command and the license notices. Tests, examples, tools, evidence
+# and the specification stay in the repository.
+include = ["/src/**", "/build.rs", "/catalogue.toml", "/README.md", "/LICENSE", "/LICENSES.md", "/UNICODE-LICENSE.txt"]
 
 [lints]
 workspace = true

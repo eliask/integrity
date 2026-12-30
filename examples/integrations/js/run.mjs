@@ -1,10 +1,11 @@
-// Runs the shared field table through Zod, Valibot, TanStack Form and Hono, each fed by the
-// binding's field schema, and writes what each library reported, normalized, one line per case,
-// to OUT/js-LIBRARY.jsonl, and the error one library shows for one case to OUT/js-LIBRARY.txt.
+// Runs the shared field table through Zod, Valibot, TanStack Form and Hono, each fed by the field
+// schema of the installed text-policy package, and writes what each library reported, normalized,
+// one line per case, to OUT/js-LIBRARY.jsonl, and the error one library shows for one case to
+// OUT/js-LIBRARY.txt.
 //
 //   node run.mjs REPO OUT     (REPO: the repository; OUT: a writable directory)
 import { readFile, writeFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
+import * as binding from "text-policy";
 import * as z from "zod";
 import * as v from "valibot";
 import { FormApi, FieldApi } from "@tanstack/form-core";
@@ -13,8 +14,7 @@ import { sValidator } from "@hono/standard-validator";
 import { accountName, emailAddress, tagList, tagListIssues } from "./app.mjs";
 
 const [repo, out] = process.argv.slice(2);
-const binding = await import(pathToFileURL(`${repo}/text-policy-ffi/bindings/js/text-policy.mjs`));
-const tp = await binding.loadTextPolicy(await readFile(process.env.TEXT_POLICY_WASM));
+const tp = await binding.loadTextPolicy();
 const { fields } = JSON.parse(await readFile(`${repo}/examples/integrations/fields/fields.json`, "utf8"));
 const cases = JSON.parse(await readFile(`${repo}/examples/integrations/fields/cases.json`, "utf8"));
 

@@ -1,6 +1,8 @@
 # The Rust prototype: the serde helper over text_policy::field, run through serde_json. A project
-# of its own, outside the workspace, so none of its crates enters the workspace's dependency graph. Every crate is pinned in Cargo.lock and published at least seven
-# days before the lock was made.
+# of its own, outside the workspace, so none of its crates enters the workspace's dependency graph.
+# Every third-party crate is pinned in Cargo.lock and published at least seven days before the lock
+# was made. text-policy comes from crates.io as a user's would; until it is published, container.sh
+# patches crates.io's text-policy and bounded-unicode with the packaged crates.
 [package]
 name = "text-policy-integrations"
 version = "0.0.0"
@@ -11,7 +13,7 @@ license = "MIT"
 [workspace]
 
 [dependencies]
-text-policy = { path = "../../../text-policy" }
+text-policy = "0.1.0"
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 # UTS #46 for an address's domain, with the unicode-rs back end rather than ICU4X.
