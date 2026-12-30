@@ -6406,7 +6406,7 @@ pub(super) fn batch_summary(
     if count("refuse") > 0 && args.changed_lines.is_some() {
         out.write_str(
             "A file that holds such characters on purpose, such as a test fixture or recorded \
-             output, is left out of the check with a git pathspec rather than cleaned.\n",
+             output, gets a skip line in .text-policy rather than a cleaning.\n",
         )?;
     }
     Ok(())

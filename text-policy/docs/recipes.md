@@ -4,18 +4,19 @@ The command-line and CI recipes assume `text-inspect` is on `PATH` (build it wit
 
 ## Refuse hidden characters in a commit
 
-Save this as `.git/hooks/pre-commit` and make it executable. It checks the staged version of each text file, whole, so what you commit is what was checked, and refuses the commit when one holds direction controls, hidden characters, tag text or terminal controls. Files git treats as binary are skipped, and git counts text with a NUL byte among them. It leaves out the test fixtures and snapshots that [the pull-request check](#check-a-pull-request) leaves out, with the same pathspecs.
+Save this as `.git/hooks/pre-commit` and make it executable. It checks the staged version of each text file, whole, so what you commit is what was checked, and refuses the commit when one holds direction controls, hidden characters, tag text or terminal controls. Files git treats as binary are skipped, and git counts text with a NUL byte among them. It uses the repository's `.text-policy`, with its path lines, as [the pull-request check](#check-a-pull-request) does, and `source` where there is none.
 
-Because it reads files whole, it is stricter than the pull-request check, which reports only the lines a change adds: a commit that touches one line of an old file with an old finding is refused here, and the same change passes in the pull request. Clean the file or leave it out with a pathspec; use the pull-request check alone if old findings must not block anyone locally.
+Because it reads files whole, it is stricter than the pull-request check, which reports only the lines a change adds: a commit that touches one line of an old file with an old finding is refused here, and the same change passes in the pull request. Clean the file or give its path a line in `.text-policy`; use the pull-request check alone if old findings must not block anyone locally.
 
 ```bash
 #!/usr/bin/env bash
 set -uo pipefail
+policy=source
+if [ -f .text-policy ]; then policy=.text-policy; fi
 status=0
 while IFS= read -r -d '' path; do
-  git show ":$path" | text-inspect --policy source --stdin-filename "$path" - || status=1
-done < <(git diff --cached --name-only --diff-filter=ACMR -z \
-           -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/__snapshots__/**' |
+  git show ":$path" | text-inspect --policy "$policy" --stdin-filename "$path" - || status=1
+done < <(git diff --cached --name-only --diff-filter=ACMR -z |
          xargs -0 -r git grep --cached -I -l -z -e '' --)
 exit "$status"
 ```
@@ -39,40 +40,47 @@ git diff -U0 "$BASE"...HEAD > change.diff
 text-inspect --policy source --changed-lines change.diff --format github
 ```
 
-`--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. Replayed this way over 28,113 commits in eleven repositories, `source` refused 103 of them. [Repository results](evidence/repos/repositories.md) The workflow writes a summary to the job's summary page: the policy, the counts, and each file that did not pass or was not checked. It takes its status from `text-inspect` itself, not from a pipeline, so the step fails in any shell. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
+`--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. Replayed this way over 28,113 commits in eleven repositories, `source` refused 103 of them: 13 for a defect the commit added, and the rest for test data and older content that path lines in `.text-policy` name. [Repository results](evidence/repos/repositories.md) The workflow writes a summary to the job's summary page: the policy, the counts, and each file that did not pass or was not checked. It takes its status from `text-inspect` itself, not from a pipeline, so the step fails in any shell. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
 
-To choose another policy for the whole repository, commit a policy file named `.text-policy` at its top: the workflow, the action and the hook below use it in place of `source`. The workflow and the action read it from the pull request's base commit, so a pull request cannot change the policy that judges it: one that changes `.text-policy` gets a notice, the lines it adds there are checked like any file's, and the new policy takes effect after merge. A pull request can still change the workflow file itself, so have code owners review `.github/`. Write it with `text-inspect --print-policy-string --policy source --reject styled-alphanumerics > .text-policy`, for example, for Python source, where a styled letter names the same identifier as its plain one.
+To choose another policy for the repository, or give some paths their own, commit a policy file named `.text-policy` at its top: the workflow, the action and the hooks below use it in place of `source`. The workflow and the action read it from the pull request's base commit, so a pull request cannot change the policy that judges it: one that changes `.text-policy` gets a notice, the lines it adds there are checked like any file's, and the new policy takes effect after merge. A pull request can still change the workflow file itself, so have code owners review `.github/`. Write it with `text-inspect --print-policy-string --policy source --reject styled-alphanumerics > .text-policy`, for example, for Python source, where a styled letter names the same identifier as its plain one. Paths that hold such characters on purpose get path lines in the same file: [Accommodate what an existing repository holds](#accommodate-what-an-existing-repository-holds).
 
 `source` reads a U+FEFF at the start of a file as the file's encoding signature, not as text, so a pull request that adds a file starting with one passes; the review shows it only as a layout note. A repository that wants no byte-order marks reads it as text, which refuses it, by adding `--bom text` to the policy it writes: `text-inspect --print-policy-string --policy source --bom text > .text-policy`. An old file that starts with one is then counted on other lines, as any old finding is.
 
-## Leave out files that hold such characters on purpose
+## Accommodate what an existing repository holds
 
-Some files carry controls and hidden characters on purpose. Leave them out with git pathspecs, in `git diff` or `git ls-files`, rather than weaken the policy for everything:
+A new repository needs no exceptions: `source` refuses what no new text needs. An existing one holds files written to other conventions, and some that hold such characters on purpose. Give each such path a line in `.text-policy` rather than weaken the policy for everything: a pattern, then `skip` to leave the paths out, or a pinned policy of their own. The first line that matches a path decides, and every other path keeps the policy on the file's policy line. Each report names the line that judged a file, and a file a `skip` line leaves out is named as not checked in every run, so an exception stays visible. The workflow reads the base commit's file, so a pull request that adds a line is not judged by it.
 
-| Files | Why | Pathspec |
-| --- | --- | --- |
-| Test fixtures | Inputs that test hidden characters | `':(exclude,glob)**/fixtures/**'` |
-| Snapshots | Recorded output, with its escape sequences | `':(exclude,glob)**/__snapshots__/**'` `':(exclude,glob)**/*.snap'` |
-| Captured logs | Terminal output with colour codes | `':(exclude,glob)**/*.log'` |
-
-```sh
-git ls-files -z -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/*.log' |
-  text-inspect --policy source --skip-binary --files-from - --null --format github
+```text
+tp1:u18.0r1:any:blank-substitutes@1=reject,bom=strip,...
+# Inputs that test hidden characters, and recorded output with its escape sequences
+**/fixtures/** skip
+**/__snapshots__/** skip
+# Gettext catalogues still in Latin-1; convert them to UTF-8 to check them
+po/ca.po skip
+# Reviewed translations: direction marks, soft hyphens and word joiners permitted
+po/*.po tp1:u18.0r1:any:blank-substitutes@1=reject,bom=strip,...
 ```
+
+`text-inspect --print-policy-string --policy source` prints the first policy, and the same with `--permit direction-marks --permit soft-hyphens --permit word-joiners` the last. Name the narrowest pattern that holds the files, and write why above it: a line covers new files under its pattern too, so `po/ca.po skip` leaves one catalogue out where `po/** skip` would leave out every catalogue added later. Three kinds of path need a line:
+
+- **Files that hold such characters on purpose:** test inputs, recorded output and snapshots, captured logs, and conformance data from Unicode or a standard. Give a test directory a policy line that permits the rules its inputs need, such as `source-controls` for colour codes, so a direction override added there is still refused, and `skip` only files that are not UTF-8 or may hold any byte.
+- **Files written to an older convention:** text in a legacy encoding, which no rule can read until it is converted; generated files such as `configure` scripts that use control characters as separators; and code that indents a form feed or writes code after one, where the GNU Coding Standards ask for a form feed alone on its line. Convert them or name each one; a new file of the same kind is then refused, because the line names only the old ones.
+- **Text that needs its own policy:** reviewed translations in right-to-left languages, below.
+
+[Repository results](evidence/repos/repositories.md#what-adopting-it-on-an-existing-repository-takes) shows the lines GCC, PHP and Firefox's translations need, and that a defect added under them is still refused.
 
 ## Check localization data with direction marks
 
-Translations and locale data for Arabic, Persian, Hebrew and other right-to-left languages put direction marks (U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK) into values on purpose, to fix the reading order of numbers, punctuation and names beside right-to-left words. `source` refuses them, because the same marks in code can reorder what a reviewer reads. Check the reviewed localization directories with their own policy, which permits the three marks and still refuses direction controls, and the rest of the repository with `source`, leaving out the same fixtures and snapshots as the pull-request check, so adopting this recipe does not undo that one:
+Translations and locale data for Arabic, Persian, Hebrew and other right-to-left languages put direction marks (U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK) into values on purpose, to fix the reading order of numbers, punctuation and names beside right-to-left words. Translations in other languages put two layout controls there on purpose too: U+00AD SOFT HYPHEN where a long word may break, as German, Norwegian and Armenian messages do, and U+2060 WORD JOINER where a line must not break, as Burmese messages do. `source` refuses all of them, because the same characters in code can reorder or hide what a reviewer reads. Give the reviewed localization directories a path line in `.text-policy` that permits them, as [above](#accommodate-what-an-existing-repository-holds), where direction controls and every other hidden character stay refused:
 
 ```sh
-git diff -U0 "$BASE"...HEAD -- . ':(exclude,glob)locales/**' \
-  ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/__snapshots__/**' > code.diff
-git diff -U0 "$BASE"...HEAD -- ':(glob)locales/**' > locales.diff
-text-inspect --policy source --changed-lines code.diff --format github
-text-inspect --policy-string source:any:direction-marks=permit --changed-lines locales.diff --format github
+echo "locales/** $(text-inspect --print-policy-string --policy source --permit direction-marks \
+  --permit soft-hyphens --permit word-joiners)" >> .text-policy
 ```
 
-Use it for directories of translation catalogues and locale formatting data that a reader of the language reviews, such as `locales/`, `po/` or CLDR's `common/main/`. Don't use it for code or configuration, and don't choose the directories by the characters they contain, a file extension or a guessed language: a direction mark that nobody reviewed is exactly what the default refuses. The review still warns about a direction mark between two letters or digits, where it can make `photo.png` followed by U+200F and `x.exe` read as another name. [Direction marks](policies.md#direction-marks)
+Use it for directories of translation catalogues and locale formatting data that a reader of the language reviews, such as `locales/`, `po/` or CLDR's `common/main/`. Don't use it for code or configuration, and don't choose the directories by the characters they contain, a file extension or a guessed language: a direction mark that nobody reviewed is exactly what the default refuses. The review still warns about a direction mark between two letters or digits, where it can make `photo.png` followed by U+200F and `x.exe` read as another name. [Direction marks](policies.md#direction-marks) · [The Unicode Standard 18.0, section 23.2, Layout Controls](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
+
+Older catalogues also wrap a placeholder in an embedding, U+202A LEFT-TO-RIGHT EMBEDDING to U+202C POP DIRECTIONAL FORMATTING, as LibreOffice's Hebrew messages do. The Unicode Bidirectional Algorithm encourages isolates instead of embeddings in new documents, and no catalogue measured uses isolates, so the line keeps refusing both: a catalogue whose old lines hold embeddings passes, since the pull-request check reports only the lines a change adds, and a line that adds one is refused. A program shows a translated message with its placeholders isolated when it formats it, as Fluent does. [UAX #9, section 2](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters) · [Repository results](evidence/repos/repositories.md)
 
 ## Check files before each commit
 
@@ -84,9 +92,8 @@ repos:
     rev: COMMIT
     hooks:
       - id: text-inspect
-        # For the repository's policy file: args: [--policy, .text-policy, --]
-        # Leave out what the pull-request check leaves out:
-        exclude: '(^|/)(fixtures|__snapshots__)/'
+        # The repository's policy file, with its path lines:
+        args: [--policy, .text-policy, --]
 ```
 
 Run `pre-commit install` once so the hook runs on each commit. Without pre-commit, the script in [Refuse hidden characters in a commit](#refuse-hidden-characters-in-a-commit) does the same with git alone.
@@ -99,11 +106,7 @@ With [lefthook](https://lefthook.dev), add this to `lefthook.yml` and run `lefth
 pre-commit:
   commands:
     text-inspect:
-      # Leave out what the pull-request check leaves out:
-      exclude:
-        - "**/fixtures/**"
-        - "**/__snapshots__/**"
-      run: text-inspect --policy source --skip-binary -- {staged_files}
+      run: text-inspect --policy .text-policy --skip-binary -- {staged_files}
 ```
 
 A commit with a hidden character is refused with the file, line and column, as above.
@@ -115,10 +118,10 @@ A commit with a hidden character is refused with the file, line and column, as a
 ```toml
 [formatter.text-inspect]
 command = "text-inspect"
-options = ["clean", "--policy", "source", "--remove", "unexpected-invisibles", "--in-place"]
+options = ["clean", "--policy", ".text-policy", "--remove", "unexpected-invisibles", "--in-place"]
 includes = ["*"]
-# treefmt cannot tell binary files, so list them; also leave out what the pull-request check leaves out.
-excludes = ["*.png", "*.bin", "**/fixtures/**", "**/__snapshots__/**"]
+# treefmt cannot tell binary files, so list them; .text-policy's skip lines leave out the rest.
+excludes = ["*.png", "*.bin"]
 ```
 
 `treefmt` rewrites a file that holds such a character, and `treefmt --fail-on-change` exits 1 after rewriting one, which suits CI. Two limits follow from how treefmt works:
@@ -131,17 +134,17 @@ excludes = ["*.png", "*.bin", "**/fixtures/**", "**/__snapshots__/**"]
 One process checks every tracked file and annotates each finding on the pull request:
 
 ```sh
-git ls-files -z | text-inspect --policy source --skip-binary --files-from - --null --format github
+git ls-files -z | text-inspect --policy .text-policy --skip-binary --files-from - --null --format github
 ```
 
 In a GitHub Actions workflow, after checking out the repository and installing Rust:
 
 ```yaml
 - run: cargo build --release --locked -p text-policy --bin text-inspect
-- run: git ls-files -z | target/release/text-inspect --policy source --skip-binary --files-from - --null --format github
+- run: git ls-files -z | target/release/text-inspect --policy .text-policy --skip-binary --files-from - --null --format github
 ```
 
-`--skip-binary` follows git's definition of binary: it probes the first 8,000 bytes and leaves unchecked, without reading the rest, each file with a NUL byte there (such as images and archives), and each entry that is not a regular file (such as a symbolic link to a directory), naming each in a warning with exit 0. A file with no NUL byte in its first 8,000 bytes that is not valid UTF-8 is checked as text and refused with its encoding hint, so legacy-encoded text files are caught rather than hidden. A source file with a stray NUL byte in its first 8,000 bytes is skipped too, so a repository that must catch NUL bytes leaves `--skip-binary` out. To leave out files that hold such characters on purpose, add pathspecs, as [above](#leave-out-files-that-hold-such-characters-on-purpose). A file longer than 8 MiB is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file. An empty list exits 0 with the notice `checked 0 inputs (the --files-from list is empty)`, since a change with no files to check is normal; run the step with `set -o pipefail`, as GitHub's `bash` does, so a `git ls-files` that fails fails the step too.
+`--skip-binary` follows git's definition of binary: it probes the first 8,000 bytes and leaves unchecked, without reading the rest, each file with a NUL byte there (such as images and archives), and each entry that is not a regular file (such as a symbolic link to a directory), naming each in a warning with exit 0. A file with no NUL byte in its first 8,000 bytes that is not valid UTF-8 is checked as text and refused with its encoding hint, so legacy-encoded text files are caught rather than hidden. A source file with a stray NUL byte in its first 8,000 bytes is skipped too, so a repository that must catch NUL bytes leaves `--skip-binary` out. Paths that hold such characters on purpose get path lines in `.text-policy`, as [above](#accommodate-what-an-existing-repository-holds). A file longer than 8 MiB is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file. An empty list exits 0 with the notice `checked 0 inputs (the --files-from list is empty)`, since a change with no files to check is normal; run the step with `set -o pipefail`, as GitHub's `bash` does, so a `git ls-files` that fails fails the step too.
 
 ### GitHub code scanning
 
@@ -405,7 +408,7 @@ The same newtype works in any framework that deserializes requests with serde. A
 
 ### What each field needs
 
-Every configuration below ran through all eight libraries above: 369 cases over 23 fields, in Finnish, French, Chinese, Arabic and Yoruba, with paste debris, decomposed accents, CRLF, outer spaces, direction overrides, a Cyrillic letter in a Latin word, an emoji sequence, too long and empty values. All eight gave the same accepted text and the same problems, each at the same place. [The fields and the cases](../../examples/integrations/fields/cases.json)
+Every configuration below ran through all eight libraries above: 376 cases over 24 fields, in Finnish, French, Chinese, Arabic, Hebrew, Persian and Yoruba, with paste debris, decomposed accents, CRLF, outer spaces, direction overrides, a Cyrillic letter in a Latin word, an emoji sequence, too long and empty values. All eight gave the same accepted text and the same problems, each at the same place. [The fields and the cases](../../examples/integrations/fields/cases.json)
 
 - **Display name**: `label:any:graphemes=1..128`; `label:latin-text:graphemes=1..128` for Latin letters only. Required, in any writing system.
 - **Legal name**: `label:any:graphemes=1..256` with every repairing rule set to `reject` (`apostrophe-variants`, `controls-except-lf`, `cr`, `hyphen-variants`, `ideographic-space`, `latin-ligatures`, `non-nfc`, `outer-whitespace`, `paste-debris`, `repeated-spaces`, `soft-hyphens`, `space-variants`, `word-joiners`). A record must keep its exact spelling, so it tells the person what to fix instead: a decomposed `Rene\u{0301}e` is refused by `non-nfc`, not composed.
@@ -413,6 +416,7 @@ Every configuration below ran through all eight libraries above: 369 cases over 
 - **Tag**: `label:any:graphemes=1..32`, which refuses styled letters, since a tag is matched as written. A list of tags keeps its own limits in the application, counted over the accepted tags: `["caf\u{00E9}", "cafe\u{0301}"]` holds one tag twice once both are composed.
 - **Comment or CommonMark post**: `prose:any:line-end-whitespace=permit,graphemes=..10000`, which keeps the two spaces of a hard line break.
 - **Chat message, bio, postal address**: `prose:any` with their lengths, `graphemes=1..4000`, `..300` and `1..300`. A message of spaces alone is refused by a minimum of 1, since `prose` trims a line's trailing spaces.
+- **Translated message**: `prose:any:graphemes=1..4000`, for a message a translator submits to a catalogue or a translation platform. It keeps the direction marks right-to-left translations put beside numbers, names and placeholders, which `label` refuses, and refuses embeddings, isolates and overrides: the Unicode Bidirectional Algorithm encourages isolates over embeddings in new text, and the program that formats the message isolates its placeholders. [Check localization data with direction marks](#check-localization-data-with-direction-marks)
 - **Product review**: `prose:any:graphemes=1..5000,mixed-script-words=reject`, since a lookalike letter inside a word can get spam past a word filter.
 - **Search query**: `label:any:graphemes=..256`. It normalizes to NFC and trims; folding case, accents and lookalikes for matching is the search index's job.
 - **Filename**: `label:any:graphemes=1..,bytes=..255`, which refuses the override that makes `report\u{202E}fdp.exe` read as `reportexe.pdf`. It passes `../etc/passwd` and `CON`: path separators, `.` and `..`, and the reserved names of each system are for the application's path grammar.
@@ -444,7 +448,7 @@ examples/integrations/run.sh
 ```
 
 ```text
-agreement: 371 cases (245 passes, 126 refusals) in 8 libraries (js-hono, js-tanstack, js-valibot, js-zod, py-django, py-fastapi, py-pydantic, rs-serde): the same in every library and as the table expects
+agreement: 376 cases (247 passes, 129 refusals) in 8 libraries (js-hono, js-tanstack, js-valibot, js-zod, py-django, py-fastapi, py-pydantic, rs-serde): the same in every library and as the table expects
 package ages: 15 pypi, 9 npm, 21 crates; all published by 2026-12-22
 ```
 

@@ -4,8 +4,8 @@
 # touch are counted in one notice, with the command that shows them, and do not fail it. A file
 # the check could not read as text, such as one git diff records as binary, is named in a warning.
 # The policy is .text-policy as the base commit has it, else source, so a pull request cannot
-# change the check that judges it. Guide: text-policy/docs/recipes.md#check-a-pull-request in
-# eliask/integrity.
+# change the check that judges it; its path lines give paths that need it their own policy or
+# leave them out. Guide: text-policy/docs/recipes.md#check-a-pull-request in eliask/integrity.
 name: text-inspect
 
 on:
@@ -49,11 +49,7 @@ jobs:
             changed="This pull request changes .text-policy; the check used the base commit's policy, and the new one takes effect after merge."
             echo "::notice file=.text-policy::$changed"
           fi
-          # Leave out files that hold such characters on purpose; see the guide's pathspecs.
-          skip=('**/fixtures/**' '**/__snapshots__/**')
-          git diff -U0 --no-color "$BASE"...HEAD -- . "${skip[@]/#/:(exclude,glob)}" \
-            > "$RUNNER_TEMP/change.diff"
-          left_out=$(git diff --name-only "$BASE"...HEAD -- "${skip[@]/#/:(glob)}" | wc -l)
+          git diff -U0 --no-color "$BASE"...HEAD > "$RUNNER_TEMP/change.diff"
           # The status is text-inspect's own, not a pipeline's, so the step fails in any shell.
           status=0
           text-inspect --policy "$policy" --changed-lines "$RUNNER_TEMP/change.diff" \
@@ -65,8 +61,5 @@ jobs:
             echo '### text-inspect'
             grep -v '^::' "$RUNNER_TEMP/text-inspect.log" || true
             if [ -n "${changed:-}" ]; then echo "$changed"; fi
-            if [ "$left_out" -gt 0 ]; then
-              echo "Changed files the workflow's pathspecs left out, not checked: $left_out"
-            fi
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$status"

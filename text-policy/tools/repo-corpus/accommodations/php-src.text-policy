@@ -1,0 +1,24 @@
+# PHP's .text-policy for php-8.5.0 to php-8.6.0. Every path keeps source but those named below.
+tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:4d02b464eb7a07f4
+# Tests of Windows code pages, multibyte encodings and raw bytes, which hold text that is not
+# UTF-8 on purpose.
+ext/standard/tests/file/windows_mb_path/*.phpt skip
+ext/iconv/tests/eucjp2iso2022jp.phpt skip
+ext/iconv/tests/iconv_mime_encode.phpt skip
+ext/iconv/tests/iconv_strpos.phpt skip
+ext/iconv/tests/iconv_strrpos.phpt skip
+ext/mbstring/tests/mb_ereg*.phpt skip
+ext/mbstring/tests/mb_rfc1867_getword_overread.phpt skip
+ext/calendar/tests/jdtojewish.phpt skip
+ext/fileinfo/tests/magic* skip
+ext/intl/tests/msgfmt_format_error4.phpt skip
+ext/ldap/tests/ldap_set_option_leak_attrvalue_context.phpt skip
+ext/standard/tests/array/sort/locale_sort.phpt skip
+ext/standard/tests/image/gh20582.phpt skip
+ext/standard/tests/strings/md5_file.phpt skip
+ext/standard/tests/strings/printf_64bit.phpt skip
+ext/gd/libgd/gdtestft.c skip
+# Libtool's generated script colours its output.
+build/ltmain.sh skip
+# Tests of ideographic spaces and code points outside Unicode's assignments.
+ext/*/tests/** tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,word-joiners@1=reject:90e8136041515a3f

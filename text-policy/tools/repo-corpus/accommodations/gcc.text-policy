@@ -1,0 +1,31 @@
+# GCC's .text-policy for releases/gcc-15.1.0 to releases/gcc-16.1.0. Every path keeps source
+# but those named below.
+tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:4d02b464eb7a07f4
+# Test inputs in Latin-1 or holding bytes that are not UTF-8 on purpose.
+gcc/testsuite/ada/acats-4/tests/cxa/cxa3005.a skip
+gcc/testsuite/ada/acats-4/tests/cxa/cxa3007.a skip
+gcc/testsuite/ada/acats-4/tests/cxa/cxa4036.a skip
+gcc/testsuite/gfortran.dg/intrinsic_actual_4.f90 skip
+gcc/testsuite/rust/compile/macros/builtin/invalid_utf8 skip
+libstdc++-v3/testsuite/22_locale/*/*/*/2.cc skip
+libstdc++-v3/testsuite/22_locale/collate_byname/named_equivalence.cc skip
+libstdc++-v3/testsuite/22_locale/ctype/cons/char/1.cc skip
+libstdc++-v3/testsuite/22_locale/time_put/put/char/9780-1.cc skip
+libstdc++-v3/testsuite/27_io/basic_filebuf/cons/wchar_t/10132-1.cc skip
+# Gettext catalogues still in Latin-1 and ISO-8859-7.
+libcpp/po/ca.po skip
+libcpp/po/el.po skip
+libstdc++-v3/po/fr.po skip
+# Vendored zlib C# sources with a Latin-1 copyright byte.
+zlib/contrib/dotzlib/DotZLib/*.cs skip
+# Generated and vendored: configure scripts use BEL as a separator; Rust's core library tests
+# a control character.
+**/configure skip
+libgrust/rustc-lib/core/src/char/methods.rs skip
+# Unicode's emoji data, which names code points ahead of this edition.
+contrib/unicode/emoji-data.txt skip
+# Test inputs with terminal colours, vertical tabs, form feeds and soft hyphens on purpose.
+gcc/testsuite/** tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:3226d441549fdfa9
+libstdc++-v3/testsuite/** tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:3226d441549fdfa9
+# A makefile fragment that indents its form feeds.
+gcc/algol68/Make-lang.in tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:c8b4ed314efd4df1

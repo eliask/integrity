@@ -1,0 +1,7 @@
+# Firefox's translations' .text-policy. Every path keeps source but those named below.
+tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:4d02b464eb7a07f4
+# Hunspell dictionaries in the ISO-8859 encodings their .aff files declare.
+*/extensions/spellcheck/hunspell/*.aff skip
+*/extensions/spellcheck/hunspell/*.dic skip
+# Each locale's reviewed translations: direction marks, soft hyphens and word joiners permitted.
+*/** tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject:369760615878d0d9

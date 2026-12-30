@@ -2124,6 +2124,97 @@ fn policy_files_take_line_endings_comments_and_blank_lines_and_name_other_defect
 }
 
 #[test]
+fn path_lines_give_the_paths_they_match_their_own_policy_or_leave_them_out() {
+    let pin = |args: &[&str]| {
+        let output = command()
+            .arg("--print-policy-string")
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .trim_end()
+            .to_owned()
+    };
+    let source = pin(&["--policy", "source"]);
+    let marks = pin(&["--policy", "source", "--permit", "direction-marks"]);
+    let dir = temp_file("path-lines");
+    let _ = std::fs::remove_dir_all(&dir);
+    for sub in ["po/old", "src"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::fs::write(dir.join("po/he.po"), "msgstr \"a\u{200F}b\"\n").unwrap();
+    std::fs::write(dir.join("po/old/ca.po"), b"caf\xE9\n").unwrap();
+    std::fs::write(dir.join("src/a.py"), "x = \"\u{200F}\"\n").unwrap();
+    // The first line that matches decides; paths no line matches get the policy line's.
+    std::fs::write(
+        dir.join(".text-policy"),
+        format!("{source}\n# Latin-1 catalogues\npo/old/** skip\npo/*.po\t{marks}\n"),
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        command()
+            .current_dir(&dir)
+            .args(["--policy", ".text-policy"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let output = run(&["po/he.po", "./po/old/ca.po", "src/a.py"]);
+    assert_eq!(output.status.code(), Some(1));
+    let report = text(&output);
+    for expected in [
+        "po/he.po: .text-policy line 4: requirements met",
+        "./po/old/ca.po: not checked: left out by .text-policy line 3 (po/old/** skip)",
+        "src/a.py: .text-policy: refused: 1 place",
+    ] {
+        assert!(report.contains(expected), "{expected}\n{report}");
+    }
+    // The JSON report carries the policy each path got.
+    let output = run(&["--format", "json", "po/he.po"]);
+    let report = Json::parse(&output.stdout);
+    assert_eq!(report.field("label").text(), ".text-policy line 4");
+    assert_eq!(report.field("policy").field("policy_string").text(), marks);
+    // A modifier changes the policy each path gets, so a report's command that adds one runs.
+    let output = run(&["--permit", "direction-marks", "src/a.py", "po/he.po"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    // explain uses the policy the path gets, and says when a line leaves the path out.
+    let output = run(&["explain", "po/he.po"]);
+    assert_eq!(output.status.code(), Some(0), "{}", text(&output));
+    let output = run(&["explain", "po/old/ca.po"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains(".text-policy line 3 leaves"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = run(&["--print-policy-string"]);
+    assert_eq!(output.status.code(), Some(2));
+    // A pattern names paths from the top with *, ? and whole ** segments only.
+    let file = dir.join("bad.policy");
+    let input = dir.join("src/a.py");
+    for (line, expected) in [
+        ("/po/** skip", "line 2: a pattern starting or ending with /"),
+        ("po/../x skip", "line 2: an empty, . or .. segment"),
+        ("po/**.po skip", "line 2: ** inside a segment"),
+        (
+            "po/[ab].po skip",
+            "line 2: a [, ], {, }, \\ or ! in the pattern",
+        ),
+        (
+            "po/* skip extra",
+            "line 2: more than a pattern and a policy",
+        ),
+        ("po/* prose:any", "a policy file holds a pinned tp1: string"),
+    ] {
+        std::fs::write(&file, format!("{source}\n{line}\n")).unwrap();
+        let stderr = usage_error(&["--policy", file.to_str().unwrap(), input.to_str().unwrap()]);
+        assert!(stderr.contains(expected), "{line}: {stderr}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn reports_say_what_they_count_and_what_left_entries_out() {
     // A limit gives the measured length and its bound, not a count of one.
     let output = pipe(
@@ -6236,7 +6327,7 @@ fn changed_lines_report_and_fail_only_what_the_diff_adds() {
          the whole files: text-inspect --policy source a.rs c.rs\n\
          checked 3 inputs: 2 refused, 1 passed with places refused on other lines\n\
          A file that holds such characters on purpose, such as a test fixture or recorded output, \
-         is left out of the check with a git pathspec rather than cleaned.\n"
+         gets a skip line in .text-policy rather than a cleaning.\n"
     );
     // A refusal is an error annotation, as the check fails; the lines after the annotations are
     // the job summary, in Markdown, naming the policy and each file that did not pass.
@@ -6260,7 +6351,7 @@ fn changed_lines_report_and_fail_only_what_the_diff_adds() {
             "- refused: `b.rs`",
             "- passed with places refused on other lines: `c.rs`",
             "A file that holds such characters on purpose, such as a test fixture or recorded \
-             output, is left out of the check with a git pathspec rather than cleaned.",
+             output, gets a skip line in .text-policy rather than a cleaning.",
         ]
     );
     let lowered = command()
