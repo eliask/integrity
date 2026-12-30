@@ -504,8 +504,86 @@ enum Check {
         label: String,
         recipe: Option<Box<Recipe>>,
         json_cache: Box<render::PolicyJsonCache>,
+        /// A policy file's path lines, in order; the first that matches an input's path
+        /// decides its policy, and the policy above applies where none does.
+        paths: Vec<PathPolicy>,
     },
     Target(terminal::Direction, Edition),
+}
+
+/// A path line of a policy file: the paths its pattern matches get its policy, or with `skip`
+/// are left out.
+#[derive(Clone)]
+struct PathPolicy {
+    pattern: Vec<u8>,
+    /// Where the line is, as a report names it: `FILE line N`.
+    label: String,
+    checked: Option<PathCheck>,
+}
+
+#[derive(Clone)]
+struct PathCheck {
+    policy: Box<Policy>,
+    json_cache: Box<render::PolicyJsonCache>,
+}
+
+/// The first path line whose pattern matches `name`, a path as the diff or the list gives it.
+fn path_policy<'p>(paths: &'p [PathPolicy], name: &OsStr) -> Option<&'p PathPolicy> {
+    let name = name.as_encoded_bytes();
+    let name = name.strip_prefix(b"./").unwrap_or(name);
+    paths.iter().find(|path| path_matches(&path.pattern, name))
+}
+
+/// Whether `path` matches `pattern` whole, segment by segment: a `**` segment matches any
+/// number of segments, `*` any run of bytes within a segment and `?` one byte, as in a git
+/// `:(glob)` pathspec; every other byte matches itself.
+fn path_matches(pattern: &[u8], path: &[u8]) -> bool {
+    let pattern: Vec<&[u8]> = pattern.split(|&b| b == b'/').collect();
+    let path: Vec<&[u8]> = path.split(|&b| b == b'/').collect();
+    segments_match(&pattern, &path)
+}
+
+fn segments_match(pattern: &[&[u8]], path: &[&[u8]]) -> bool {
+    match pattern.split_first() {
+        None => path.is_empty(),
+        Some((&b"**", rest)) => (0..=path.len()).any(|skip| {
+            path.get(skip..)
+                .is_some_and(|tail| segments_match(rest, tail))
+        }),
+        Some((first, rest)) => path.split_first().is_some_and(|(segment, others)| {
+            segment_matches(first, segment) && segments_match(rest, others)
+        }),
+    }
+}
+
+/// `*` and `?` within one segment, by the usual backtracking to the last `*`, which takes time
+/// proportional to the product of the lengths at worst.
+fn segment_matches(pattern: &[u8], text: &[u8]) -> bool {
+    let (mut p, mut t) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while let Some(&c) = text.get(t) {
+        match pattern.get(p) {
+            Some(b'*') => {
+                star = Some((p, t));
+                p += 1;
+            }
+            Some(&b) if b == b'?' || b == c => {
+                p += 1;
+                t += 1;
+            }
+            _ => match star {
+                Some((at, from)) => {
+                    p = at + 1;
+                    t = from + 1;
+                    star = Some((at, from + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern
+        .get(p..)
+        .is_some_and(|tail| tail.iter().all(|&b| b == b'*'))
 }
 
 impl Check {
@@ -1188,10 +1266,11 @@ struct PolicySelectors {
     edition: Option<OsString>,
 }
 
-/// A policy and the label a reader sees for it.
+/// A policy and the label a reader sees for it, with a policy file's path lines.
 struct Selected {
     policy: Box<Policy>,
     label: String,
+    paths: Vec<PathPolicy>,
 }
 
 /// A refused policy string, naming the bytes at fault and, where the parser's words leave it
@@ -1380,12 +1459,18 @@ fn settings_colon(text: &[u8]) -> Option<usize> {
     None
 }
 
-/// The policy line of a policy file and its line number. The file holds one pinned `tp1:`
-/// string on a line ending in LF, CRLF or nothing, and may add blank lines and lines whose
-/// first character other than a space or tab is `#`.
-fn policy_file_line(bytes: &[u8]) -> Result<(usize, &[u8]), String> {
+/// A path line's number, pattern and pinned policy (`None` for `skip`).
+type PathLine<'b> = (usize, &'b [u8], Option<&'b [u8]>);
+type PolicyLines<'b> = ((usize, &'b [u8]), Vec<PathLine<'b>>);
+
+/// The lines of a policy file: the policy line and its number, then each path line. The file
+/// holds one pinned `tp1:` string on a line of its own, and may add path lines, a pattern,
+/// spaces or tabs, and a pinned string or `skip`; blank lines; and lines whose first character
+/// other than a space or tab is `#`. Lines end in LF, CRLF or nothing.
+fn policy_file_lines(bytes: &[u8]) -> Result<PolicyLines<'_>, String> {
     let blank = |b: &u8| matches!(b, b' ' | b'\t');
     let mut found: Option<(usize, &[u8])> = None;
+    let mut paths = Vec::new();
     for (index, raw) in bytes.split(|&b| b == b'\n').enumerate() {
         let number = index + 1;
         let line = raw.strip_suffix(b"\r").unwrap_or(raw);
@@ -1409,6 +1494,28 @@ fn policy_file_line(bytes: &[u8]) -> Result<(usize, &[u8]), String> {
         if let Some(cause) = cause {
             return Err(format!("line {number}: {cause}"));
         }
+        if let Some((pattern, rest)) = line
+            .iter()
+            .position(blank)
+            .and_then(|gap| line.split_at_checked(gap))
+        {
+            let value = rest
+                .iter()
+                .position(|b| !blank(b))
+                .and_then(|at| rest.get(at..))
+                .unwrap_or_default();
+            if value.iter().any(blank) {
+                return Err(format!(
+                    "line {number}: more than a pattern and a policy; a path line holds a \
+                     pattern, then a pinned tp1: string or skip"
+                ));
+            }
+            if let Some(cause) = pattern_problem(pattern) {
+                return Err(format!("line {number}: {cause}"));
+            }
+            paths.push((number, pattern, (value != b"skip").then_some(value)));
+            continue;
+        }
         if let Some((first, _)) = found {
             return Err(format!(
                 "line {number}: a second policy string; a policy file holds one, here on line \
@@ -1417,7 +1524,33 @@ fn policy_file_line(bytes: &[u8]) -> Result<(usize, &[u8]), String> {
         }
         found = Some((number, line));
     }
-    found.ok_or_else(|| "it holds no policy string".to_owned())
+    let found = found.ok_or_else(|| "it holds no policy string".to_owned())?;
+    Ok((found, paths))
+}
+
+/// What a path line's pattern cannot be: patterns name paths from the top of the repository
+/// with `*`, `?` and whole `**` segments only, so each reads the same in every tool.
+fn pattern_problem(pattern: &[u8]) -> Option<&'static str> {
+    if pattern.starts_with(b"/") || pattern.ends_with(b"/") {
+        Some("a pattern starting or ending with /; name paths from the top, as dir/**")
+    } else if pattern
+        .split(|&b| b == b'/')
+        .any(|s| s.is_empty() || s == b"." || s == b"..")
+    {
+        Some("an empty, . or .. segment in the pattern")
+    } else if pattern
+        .split(|&b| b == b'/')
+        .any(|s| s != b"**" && s.windows(2).any(|w| w == b"**"))
+    {
+        Some("** inside a segment; ** stands for whole segments, as dir/**/name")
+    } else if pattern
+        .iter()
+        .any(|b| matches!(b, b'[' | b']' | b'{' | b'}' | b'\\' | b'!'))
+    {
+        Some("a [, ], {, }, \\ or ! in the pattern; patterns take *, ? and ** only")
+    } else {
+        None
+    }
 }
 
 /// Why `--policy TEXT`, which names no file, was more likely meant as a preset or a policy
@@ -1508,9 +1641,10 @@ impl PolicySelectors {
             _ => None,
         };
         let mut existing_scalars: Vec<ScalarSpan> = Vec::new();
-        let mut builder = match self.base {
+        let mut paths = Vec::new();
+        let builder = match &self.base {
             None => PolicyBuilder::new(edition()?),
-            Some(Base::Preset(preset)) => PolicyBuilder::new(edition()?).preset(preset),
+            Some(Base::Preset(preset)) => PolicyBuilder::new(edition()?).preset(*preset),
             Some(Base::String(text)) => {
                 let edition = if pinned { Edition::newest() } else { None };
                 let edition = match edition {
@@ -1525,51 +1659,77 @@ impl PolicySelectors {
                 parsed.into_builder()
             }
             Some(Base::File(path)) => {
-                let parsed = read_policy_file(&path)?;
+                let (parsed, lines) = read_policy_file(path)?;
+                paths = lines;
                 existing_scalars = parsed.repertoire().scalar_set().spans().to_vec();
                 parsed.into_builder()
             }
         };
-        if self.refuse_hidden_deletions {
-            builder = builder.refuse_hidden_deletions();
-        }
-        if let Some(packs) = self.packs {
-            let mut repertoire = Repertoire::packs(packs);
-            for span in existing_scalars.into_iter().chain(self.scalars) {
-                repertoire = repertoire
-                    .with_scalar_range(span.start(), span.end())
-                    .map_err(|error| CliError::policy(error.to_string()))?;
+        let policy = self.modify(builder, existing_scalars)?;
+        // Modifiers change the policy each path gets, so a report's command that adds one, such
+        // as --permit direction-marks, checks that path's policy changed.
+        if modified {
+            for line in &mut paths {
+                if let Some(checked) = &mut line.checked {
+                    let spans = checked.policy.repertoire().scalar_set().spans().to_vec();
+                    let changed =
+                        self.modify(checked.policy.as_ref().clone().into_builder(), spans)?;
+                    line.label = render::policy_label(&changed);
+                    *checked.json_cache = render::PolicyJsonCache::new(&changed);
+                    *checked.policy = changed;
+                }
             }
-            builder = builder.repertoire(repertoire);
-        } else {
-            for span in self.scalars {
-                builder = builder.repertoire_scalar_range(span.start(), span.end());
-            }
         }
-        for (rule, action) in self.actions {
-            builder = builder.action(rule, action);
-        }
-        for (unit, bounds) in self.limits {
-            builder = builder.limit(unit, bounds);
-        }
-        if let Some(bom) = self.bom {
-            builder = builder.bom(bom);
-        }
-        let policy = builder
-            .build()
-            .map_err(|error| CliError::policy(error.to_string()))?;
         for warning in repertoire_warnings(policy.edition(), policy.repertoire()) {
             let _ = writeln!(io::stderr(), "warning: {}", warning.message());
         }
         Ok(Selected {
             label: file_label.unwrap_or_else(|| render::policy_label(&policy)),
             policy: Box::new(policy),
+            paths,
         })
+    }
+
+    /// The modifiers applied to a base: `existing` are its explicit scalar spans, which a
+    /// changed set of packs keeps.
+    fn modify(
+        &self,
+        mut builder: PolicyBuilder,
+        existing: Vec<ScalarSpan>,
+    ) -> Result<Policy, CliError> {
+        if self.refuse_hidden_deletions {
+            builder = builder.refuse_hidden_deletions();
+        }
+        if let Some(packs) = self.packs {
+            let mut repertoire = Repertoire::packs(packs);
+            for span in existing.into_iter().chain(self.scalars.iter().copied()) {
+                repertoire = repertoire
+                    .with_scalar_range(span.start(), span.end())
+                    .map_err(|error| CliError::policy(error.to_string()))?;
+            }
+            builder = builder.repertoire(repertoire);
+        } else {
+            for span in &self.scalars {
+                builder = builder.repertoire_scalar_range(span.start(), span.end());
+            }
+        }
+        for &(rule, action) in &self.actions {
+            builder = builder.action(rule, action);
+        }
+        for &(unit, bounds) in &self.limits {
+            builder = builder.limit(unit, bounds);
+        }
+        if let Some(bom) = self.bom {
+            builder = builder.bom(bom);
+        }
+        builder
+            .build()
+            .map_err(|error| CliError::policy(error.to_string()))
     }
 }
 
-/// The pinned policy of a policy file.
-fn read_policy_file(path: &OsStr) -> Result<Policy, CliError> {
+/// The pinned policy of a policy file, and its path lines with their policies.
+fn read_policy_file(path: &OsStr) -> Result<(Policy, Vec<PathPolicy>), CliError> {
     let bytes = read_input(path, POLICY_FILE_BYTES).map_err(|error| {
         CliError::from(Problem::io(
             format_args!("cannot read {}", quote(path)),
@@ -1583,19 +1743,47 @@ fn read_policy_file(path: &OsStr) -> Result<Policy, CliError> {
         )));
     }
     let file = quote(path);
-    let (number, pinned) = policy_file_line(&bytes)
+    let ((number, pinned), lines) = policy_file_lines(&bytes)
         .map_err(|cause| CliError::policy(format!("invalid policy file {file}: {cause}")))?;
-    Policy::parse(pinned).map_err(|error| {
-        let what = format!("policy file {file}, line {number}");
-        let mut error = policy_string_error(&what, pinned, &error);
-        if !pinned.starts_with(b"tp") {
-            error.message.push_str(
-                "; a policy file holds a pinned tp1: string, which --print-policy-string prints \
-                 for a preset or a short form",
-            );
+    let parse = |number: usize, pinned: &[u8]| {
+        Policy::parse(pinned).map_err(|error| {
+            let what = format!("policy file {file}, line {number}");
+            let mut error = policy_string_error(&what, pinned, &error);
+            if !pinned.starts_with(b"tp") {
+                error.message.push_str(
+                    "; a policy file holds a pinned tp1: string, which --print-policy-string \
+                     prints for a preset or a short form",
+                );
+            }
+            error
+        })
+    };
+    let policy = parse(number, pinned)?;
+    let mut paths = Vec::with_capacity(lines.len());
+    for (line, pattern, pinned) in lines {
+        let checked = match pinned {
+            None => None,
+            Some(pinned) => Some(parse(line, pinned)?),
+        };
+        // One edition per batch: reports name characters by the edition's data.
+        if let Some(other) = &checked
+            && other.edition() != policy.edition()
+        {
+            return Err(CliError::policy(format!(
+                "policy file {file}, line {line}: a policy of another edition than line \
+                 {number}'s; every policy in a file names the same edition"
+            )));
         }
-        error
-    })
+        paths.push(PathPolicy {
+            pattern: pattern.to_vec(),
+            label: format!("{} line {line}", path.to_string_lossy()),
+            checked: checked.map(|policy| PathCheck {
+                json_cache: Box::new(render::PolicyJsonCache::new(&policy)),
+                policy: Box::new(policy),
+            }),
+        });
+    }
+    Ok((policy, paths))
 }
 
 /// The default report cap: [`REPORT_BYTES_PER_INPUT_BYTE`] per byte of the input cap, never
@@ -2122,7 +2310,14 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         if !selectors.any() {
             return Err(requires_policy("--print-policy-string").into());
         }
-        let policy_string = selectors.build()?.policy.as_str().to_owned();
+        let selected = selectors.build()?;
+        if !selected.paths.is_empty() {
+            return Err(
+                "--print-policy-string prints one policy, and this policy file has path lines"
+                    .into(),
+            );
+        }
+        let policy_string = selected.policy.as_str().to_owned();
         options.operation = Operation::PrintPolicyString(policy_string);
         return Ok(options);
     }
@@ -2307,7 +2502,30 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 return Err(requires_policy("explain").into());
             }
             let path = one_path("explain", &paths)?;
-            let Selected { policy, label } = selectors.build()?;
+            let Selected {
+                policy,
+                label,
+                paths: lines,
+            } = selectors.build()?;
+            // The policy the batch check would give this path, so its report's command explains
+            // the same refusal.
+            let name = match &options.stdin_name {
+                Some(name) if path == "-" => name.as_os_str(),
+                _ => path.as_os_str(),
+            };
+            let (policy, label) = match path_policy(&lines, name) {
+                None => (policy, label),
+                Some(line) => match &line.checked {
+                    Some(checked) => (checked.policy.clone(), line.label.clone()),
+                    None => {
+                        return Err(CliError::usage(format!(
+                            "{} leaves {} out (skip)",
+                            line.label,
+                            quote(name)
+                        )));
+                    }
+                },
+            };
             Operation::Explain {
                 policy,
                 label,
@@ -2373,7 +2591,11 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
             if !has_policy {
                 return Err(requires_policy("clean").into());
             }
-            let Selected { policy, label } = selectors.build()?;
+            let Selected {
+                policy,
+                label,
+                paths,
+            } = selectors.build()?;
             let json_cache = Box::new(render::PolicyJsonCache::new(&policy));
             let recipe = Recipe::new(policy.edition(), std::mem::take(&mut transforms))
                 .map_err(|error| CliError::usage(format!("clean: {error}")))?;
@@ -2382,6 +2604,7 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
                 label,
                 recipe: Some(Box::new(recipe)),
                 json_cache,
+                paths,
             })
         }
         "measure" => {
@@ -2392,13 +2615,18 @@ fn parse(args: Vec<OsString>) -> Result<Args, CliError> {
         }
         "inspect" => Operation::Batch(Check::Inspect(selected_edition()?)),
         _ if has_policy => {
-            let Selected { policy, label } = selectors.build()?;
+            let Selected {
+                policy,
+                label,
+                paths,
+            } = selectors.build()?;
             let json_cache = Box::new(render::PolicyJsonCache::new(&policy));
             Operation::Batch(Check::Policy {
                 policy,
                 label,
                 recipe: None,
                 json_cache,
+                paths,
             })
         }
         _ => {
@@ -6033,17 +6261,33 @@ fn run_one(
             label,
             recipe,
             json_cache,
-        } => run_admission(
-            out,
-            args,
-            label,
-            policy,
-            json_cache,
-            recipe.as_deref(),
-            source,
-            stdout,
-            read_buf,
-        ),
+            paths,
+        } => {
+            let (label, policy, json_cache) = match path_policy(paths, source.name) {
+                None => (label, policy, json_cache),
+                Some(line) => match &line.checked {
+                    Some(checked) => (&line.label, &checked.policy, &checked.json_cache),
+                    None => {
+                        let pattern = String::from_utf8_lossy(&line.pattern);
+                        return Err(Failure::Skipped(format!(
+                            "left out by {} ({pattern} skip)",
+                            line.label
+                        )));
+                    }
+                },
+            };
+            run_admission(
+                out,
+                args,
+                label,
+                policy,
+                json_cache,
+                recipe.as_deref(),
+                source,
+                stdout,
+                read_buf,
+            )
+        }
         Check::Target(direction, edition) => run_target(out, args, source, *direction, *edition),
     }
 }

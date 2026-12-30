@@ -393,9 +393,11 @@ the headline then starts \"final-newline check failed\".
 const POLICY_REFERENCE: &str = "\
 A policy is built in a fixed order: the edition, one base, the modifiers, then validation.
 --policy PRESET starts from a preset's rules; --policy FILE reads a pinned tp1: string from
-           FILE, on a line that ends in LF, CRLF or nothing; the file may add blank lines and
-           lines that start with #. A value that names a preset is the preset; write ./prose
-           for a file of that name.
+           FILE, on a line that ends in LF, CRLF or nothing; the file may add blank lines,
+           lines that start with #, and path lines, PATTERN POLICY: the paths the pattern
+           matches (*, ? and ** levels, from the top) get that pinned policy, or with skip are
+           left out; the first line that matches decides. A value that names a preset is the
+           preset; write ./prose for a file of that name.
 --policy-string STRING takes a pinned tp1: string exactly, or a short form such as label:any
            or prose:any:line-end-whitespace=reject, which uses --edition or this build's
            newest edition. A short form is PRESET:REPERTOIRE:SETTINGS in that order, each part
