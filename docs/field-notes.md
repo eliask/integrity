@@ -125,7 +125,7 @@ A file opened with `encoding="utf-8"` keeps a leading U+FEFF as a character. `js
 Snapshot tests of terminal programs store their output, and in two large projects those files hold `ESC ] 8` hyperlink sequences and colour codes; captured logs hold colour codes and carriage returns. `cat` on such a file sends the sequences to your terminal, which acts on them: it can set the window title, change colours or move the cursor.
 
 - **See it:** `printf 'ok \033]0;owned\007 done\n' | text-inspect target terminal-output -` prints `warning[title]: Changes the terminal window's title when it reaches a terminal.` `printf 'ok \033]0;owned\007 done\n' | cat -v` shows the sequence as `^[]0;owned^G`.
-- **Do:** view such files with `cat -v` or `less`, and exclude them from text checks by pathspec. [Output-side interpretation](failure-classes.md#output-side-interpretation); [Leave out files that hold such characters on purpose](../text-policy/docs/recipes.md#leave-out-files-that-hold-such-characters-on-purpose)
+- **Do:** view such files with `cat -v` or `less`, and give their paths a `skip` line in the repository's `.text-policy`. [Output-side interpretation](failure-classes.md#output-side-interpretation); [Accommodate what an existing repository holds](../text-policy/docs/recipes.md#accommodate-what-an-existing-repository-holds)
 
 ### U+2028 ends a line in JavaScript source
 

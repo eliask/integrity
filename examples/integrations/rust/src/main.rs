@@ -98,6 +98,7 @@ macro_rules! dispatch {
             (_, Some(17)) => $run::<Admitted<Policy<17>>>($body),
             (_, Some(18)) => $run::<Admitted<Policy<18>>>($body),
             (_, Some(19)) => $run::<Admitted<Policy<19>>>($body),
+            (_, Some(20)) => $run::<Admitted<Policy<20>>>($body),
             (name, index) => panic!("no field type for {name} ({index:?})"),
         }
     };

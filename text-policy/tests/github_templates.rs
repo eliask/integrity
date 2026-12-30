@@ -113,7 +113,7 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
     let base = git(&dir, &["rev-parse", "HEAD"]).trim().to_owned();
     git(&dir, &["checkout", "-q", "-b", "pr"]);
     // The pull request permits what it then adds, adds a file with a NUL byte that git calls
-    // binary, one that is not UTF-8, a fixture, and a clean line to the old file.
+    // binary, one that is not UTF-8, and a clean line to the old file.
     let permissive = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
         .args(["--print-policy-string", "--policy", "source"])
         .args(["--permit", "bidi-controls", "--permit", "invisibles"])
@@ -123,22 +123,11 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
     std::fs::write(dir.join("a.c"), "int a;\nint b; // x\u{202E}y\n").unwrap();
     std::fs::write(dir.join("nul.c"), b"a\0b\xE2\x80\xAE\n").unwrap();
     std::fs::write(dir.join("latin1.c"), b"caf\xE9 \xE2\x80\xAE\n").unwrap();
-    std::fs::create_dir_all(dir.join("tests/fixtures")).unwrap();
-    std::fs::write(dir.join("tests/fixtures/f.txt"), "\u{202E}\n").unwrap();
     std::fs::write(dir.join("old.txt"), "x\u{202E}y\nclean\n").unwrap();
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-q", "-m", "pr"]);
-    // The workflow, and the composite action with the same pathspec as its exclude input.
-    let left_outs = [
-        "Changed files the workflow's pathspecs left out, not checked: 1",
-        "Changed files the exclude input left out, not checked: 1",
-    ];
-    for (step, left_out) in check_steps().into_iter().zip(left_outs) {
-        let env = [
-            ("BASE", base.as_str()),
-            ("POLICY", ""),
-            ("EXCLUDE", "tests/fixtures"),
-        ];
+    for step in check_steps() {
+        let env = [("BASE", base.as_str()), ("POLICY", "")];
         let out = bash(&dir, &step, &env);
         assert_checkout_untouched(&dir);
         let log = String::from_utf8(out.stdout.clone()).unwrap();
@@ -159,7 +148,6 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
             "- refused: `latin1.c`",
             "- not checked: `nul.c` (git diff records it as binary, so it has no lines to check)",
             "- passed with places refused on other lines: `old.txt`",
-            left_out,
             "This pull request changes .text-policy; the check used the base commit's policy, and \
              the new one takes effect after merge.",
         ] {
@@ -224,7 +212,7 @@ fn a_pull_request_cannot_hide_a_character_in_the_policy_file() {
     std::fs::write(dir.join(".text-policy"), policy).unwrap();
     git(&dir, &["commit", "-q", "-a", "-m", "pr"]);
     for step in check_steps() {
-        let env = [("BASE", base.as_str()), ("POLICY", ""), ("EXCLUDE", "")];
+        let env = [("BASE", base.as_str()), ("POLICY", "")];
         let out = bash(&dir, &step, &env);
         assert_checkout_untouched(&dir);
         let log = String::from_utf8(out.stdout.clone()).unwrap();
@@ -250,7 +238,7 @@ fn the_printed_commands_name_the_policy_file_a_clone_has() {
     std::fs::write(dir.join("old.txt"), "x\u{202E}y\nclean\n").unwrap();
     git(&dir, &["commit", "-q", "-a", "-m", "pr"]);
     for step in check_steps() {
-        let env = [("BASE", base.as_str()), ("POLICY", ""), ("EXCLUDE", "")];
+        let env = [("BASE", base.as_str()), ("POLICY", "")];
         let out = bash(&dir, &step, &env);
         let log = String::from_utf8(out.stdout.clone()).unwrap();
         assert_eq!(out.status.code(), Some(0), "{log}");
@@ -262,32 +250,57 @@ fn the_printed_commands_name_the_policy_file_a_clone_has() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A file that two lines of the action's `exclude` input match is counted once as left out.
+/// The base commit's path lines leave a fixture out and give localization data its own policy,
+/// and a path line the pull request adds does not judge it: what it leaves out is still checked.
 #[test]
-fn the_action_counts_each_left_out_file_once() {
+fn path_lines_come_from_the_base_commit_too() {
     if !tool_present("git") || !tool_present("bash") {
         return;
     }
-    let (dir, base) = repository_with_a_policy("left-out");
-    std::fs::create_dir_all(dir.join("tests/fixtures")).unwrap();
-    std::fs::write(dir.join("tests/fixtures/f.txt"), "\u{202E}\n").unwrap();
+    let pin = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
+            .arg("--print-policy-string")
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .trim_end()
+            .to_owned()
+    };
+    let source = pin(&["--policy", "source"]);
+    let marks = pin(&["--policy", "source", "--permit", "direction-marks"]);
+    let dir = scratch("path-lines");
+    git(&dir, &["init", "-q"]);
+    let policy = format!("{source}\ntests/fixtures/** skip\nlocales/** {marks}\n");
+    std::fs::write(dir.join(".text-policy"), &policy).unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
+    let base = git(&dir, &["rev-parse", "HEAD"]).trim().to_owned();
+    git(&dir, &["checkout", "-q", "-b", "pr"]);
+    for (path, text) in [
+        ("tests/fixtures/f.txt", "\u{202E}\n"),
+        ("locales/he.txt", "a\u{200F}b\n"),
+        ("src/a.c", "// a\u{200F}b\n"),
+    ] {
+        std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(path), text).unwrap();
+    }
+    std::fs::write(dir.join(".text-policy"), format!("{policy}src/** skip\n")).unwrap();
     git(&dir, &["add", "."]);
     git(&dir, &["commit", "-q", "-m", "pr"]);
-    let step = &check_steps()[1];
-    let env = [
-        ("BASE", base.as_str()),
-        ("POLICY", ""),
-        ("EXCLUDE", "tests\ntests/fixtures"),
-    ];
-    let out = bash(&dir, step, &env);
-    assert_eq!(out.status.code(), Some(0), "{out:?}");
-    let summary = std::fs::read_to_string(dir.join("runner/summary.md")).unwrap();
-    assert!(
-        summary
-            .lines()
-            .any(|line| line == "Changed files the exclude input left out, not checked: 1"),
-        "{summary}"
-    );
+    for step in check_steps() {
+        let out = bash(&dir, &step, &[("BASE", base.as_str()), ("POLICY", "")]);
+        let log = String::from_utf8(out.stdout.clone()).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        for annotation in [
+            "::error file=src/a.c,line=1,col=5,title=direction-marks::",
+            "::warning file=tests/fixtures/f.txt,title=not checked::left out by ",
+        ] {
+            assert!(log.contains(annotation), "{annotation}\n{log}");
+        }
+        assert!(!log.contains("file=locales/he.txt"), "{log}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -317,58 +330,6 @@ fn the_agent_gate_refuses_a_leading_byte_order_mark() {
     let clean = bash(&dir, &step, &[("BODY", "Summarize this.")]);
     assert_eq!(clean.status.code(), Some(0), "{clean:?}");
     let _ = std::fs::remove_dir_all(dir);
-}
-
-/// The text of the `## HEADING` section of the recipes page, up to the next section.
-fn recipe_section(heading: &str) -> String {
-    let page =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/recipes.md")).unwrap();
-    let start = page
-        .find(&format!("\n## {heading}\n"))
-        .unwrap_or_else(|| panic!("recipes.md has no section {heading}"));
-    let rest = &page[start + 1..];
-    let end = rest[3..].find("\n## ").map_or(rest.len(), |at| at + 3);
-    rest[..end].to_owned()
-}
-
-/// Recipes meant to be combined leave out the same files: adopting the commit hook or the
-/// localization recipe must not undo the pathspecs of the pull-request check.
-#[test]
-fn the_recipes_leave_out_what_the_pull_request_check_leaves_out() {
-    let workflow = std::fs::read_to_string(Path::new(EXAMPLES).join("text-inspect.yml")).unwrap();
-    let skip = workflow
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("skip=("))
-        .and_then(|rest| rest.strip_suffix(')'))
-        .unwrap_or_else(|| panic!("the workflow lists its pathspecs in skip=(...)"));
-    let patterns: Vec<&str> = skip
-        .split(' ')
-        .map(|word| word.trim_matches('\''))
-        .collect();
-    assert!(!patterns.is_empty(), "{skip}");
-    for heading in [
-        "Refuse hidden characters in a commit",
-        "Check localization data with direction marks",
-    ] {
-        let section = recipe_section(heading);
-        for pattern in &patterns {
-            let wanted = format!("':(exclude,glob){pattern}'");
-            assert!(
-                section.contains(&wanted),
-                "{heading} does not leave out {pattern} as the workflow does:\n{section}"
-            );
-        }
-    }
-    // The pre-commit hook's `exclude` is a regular expression over the path, so it names the
-    // folders.
-    let hook = recipe_section("Check files before each commit");
-    for pattern in &patterns {
-        let folder = pattern.trim_matches('*').trim_matches('/');
-        assert!(
-            hook.contains(folder),
-            "the pre-commit hook does not leave out {folder} as the workflow does:\n{hook}"
-        );
-    }
 }
 
 /// Every Markdown file of the repository, except build output and dependencies.

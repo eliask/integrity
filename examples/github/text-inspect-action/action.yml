@@ -18,9 +18,6 @@ inputs:
   base:
     description: The commit to compare with. Empty means the pull request's base.
     default: ''
-  exclude:
-    description: Paths to leave out, one git pathspec per line, such as tests/fixtures.
-    default: ''
   ref:
     description: The branch or commit of eliask/integrity to build text-inspect from.
     default: master
@@ -40,7 +37,6 @@ runs:
       env:
         POLICY: ${{ inputs.policy }}
         BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
-        EXCLUDE: ${{ inputs.exclude }}
       run: |
         # The base commit's .text-policy judges the pull request, so a change to it takes effect
         # after merge, and the lines the change adds to it are checked like any file's. The
@@ -59,20 +55,8 @@ runs:
             echo "::notice file=.text-policy::$changed"
           fi
         fi
-        pathspecs=(.)
-        excluded=()
-        while IFS= read -r path; do
-          if [ -n "$path" ]; then
-            pathspecs+=(":(exclude)$path")
-            excluded+=("$path")
-          fi
-        done <<< "$EXCLUDE"
-        # One listing of every excluded path, so a file two exclude lines match counts once.
-        left_out=0
-        if [ "${#excluded[@]}" -gt 0 ]; then
-          left_out=$(git diff --name-only "$BASE"...HEAD -- "${excluded[@]}" | wc -l)
-        fi
-        git diff -U0 --no-color "$BASE"...HEAD -- "${pathspecs[@]}" > "$RUNNER_TEMP/change.diff"
+        # Paths that need their own policy, or none, get a path line in .text-policy.
+        git diff -U0 --no-color "$BASE"...HEAD > "$RUNNER_TEMP/change.diff"
         # The status is text-inspect's own, not a pipeline's, so the step fails in any shell.
         status=0
         text-inspect --policy "$policy" --changed-lines "$RUNNER_TEMP/change.diff" \
@@ -82,8 +66,5 @@ runs:
           echo '### text-inspect'
           grep -v '^::' "$RUNNER_TEMP/text-inspect.log" || true
           if [ -n "${changed:-}" ]; then echo "$changed"; fi
-          if [ "$left_out" -gt 0 ]; then
-            echo "Changed files the exclude input left out, not checked: $left_out"
-          fi
         } >> "$GITHUB_STEP_SUMMARY"
         exit "$status"
