@@ -435,15 +435,16 @@ Check each part of a message by what it is: the address by the address grammar, 
 
 ### Run the prototypes
 
-[examples/integrations](../../examples/integrations) runs the shared table through every library above and checks that all of them agree. Their packages run only in a Podman container: the first command installs them from the committed lockfiles, with the network, and the second runs offline, with the repository mounted read-only. It needs Podman, Node.js 22, uv and Rust with its `wasm32-unknown-unknown` target on the host; the container image is the official Rust image, pinned by digest:
+[examples/integrations](../../examples/integrations) runs the shared table through every library above and checks that all of them agree. Each prototype installs text-policy as a user would, from the release packages: the wheel, the npm tarball and the crates, so the first command builds them ([Build the packages](../../text-policy-ffi/README.md#build-the-packages)). The libraries run only in a Podman container: the second command installs them from the committed lockfiles, with the network, and the third runs offline, with the repository mounted read-only. It needs Podman, Node.js 22 and uv on the host; the container image is the official Rust image, pinned by digest:
 
 ```sh
+uv run --offline --no-project python -I scripts/package-release.py
 examples/integrations/run.sh fetch
 examples/integrations/run.sh
 ```
 
 ```text
-agreement: 369 cases (244 passes, 125 refusals) in 8 libraries (js-hono, js-tanstack, js-valibot, js-zod, py-django, py-fastapi, py-pydantic, rs-serde): the same in every library and as the table expects
+agreement: 371 cases (245 passes, 126 refusals) in 8 libraries (js-hono, js-tanstack, js-valibot, js-zod, py-django, py-fastapi, py-pydantic, rs-serde): the same in every library and as the table expects
 package ages: 15 pypi, 9 npm, 21 crates; all published by 2026-12-22
 ```
 
