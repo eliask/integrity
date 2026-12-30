@@ -206,8 +206,26 @@ def cargo(*args: str, target_dir: Path = ROOT / "target", rustc_args: tuple[str,
         RUSTUP_AUTO_INSTALL="0",
         **(extra_env or {}),
     )
+    # The packaged libraries name no path of this machine, such as the toolchain under the builder's
+    # home in panic locations, and so do not depend on where it is installed.
+    remaps = [f"--remap-path-prefix={source}={target}" for source, target in path_remaps()]
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [*remaps, env.get("CARGO_ENCODED_RUSTFLAGS", "")]))
     Path(env["TMPDIR"]).mkdir(parents=True, exist_ok=True)
     run([program, *args, "--locked", "--offline", *(["--", *rustc_args] if rustc_args else [])], env=env)
+
+
+def path_remaps() -> list[tuple[str, str]]:
+    """This machine's paths a build could record, each with the fixed name the packages carry."""
+    sysroot = subprocess.run(["rustc", "--print", "sysroot"], cwd=ROOT, capture_output=True, text=True,
+                             check=True).stdout.strip()
+    return [(sysroot, "/rust"), (str(CARGO_HOME), "/cargo"), (str(ROOT), "/integrity")]
+
+
+def check_no_build_paths(binaries: list[Path], paths: list[str]) -> None:
+    """Refuse a packaged binary that records one of this machine's `paths`."""
+    found = [f"{binary.name}: {path}" for binary in binaries for path in paths if path.encode() in binary.read_bytes()]
+    if found:
+        sys.exit("packaged binaries record this machine's paths:\n" + "\n".join(found))
 
 
 def clean_env() -> dict[str, str]:
@@ -1097,6 +1115,13 @@ def self_test() -> None:
         require_exit(lambda: check_crate(crate("text-policy", ["src/lib.rs", "LICENSE"]), "text-policy", None),
                      "missing notices ['LICENSES.md', 'UNICODE-LICENSE.txt']", "crate without notices")
 
+    with tempfile.TemporaryDirectory() as scratch:
+        binary = Path(scratch) / "lib.so"
+        binary.write_bytes(b"\0/opt/builder/.rustup/toolchains/x/lib.rs\0")
+        check_no_build_paths([binary], ["/elsewhere"])
+        require_exit(lambda: check_no_build_paths([binary], ["/opt/builder"]), "lib.so: /opt/builder",
+                     "recorded build path")
+
     assert rust_example().startswith("use text_policy::") and "fn main()" in rust_example()
     print("package-release.py self-test passed.")
 
@@ -1150,6 +1175,11 @@ def main() -> None:
         ROOT / "target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm",
         commit,
     )
+    check_no_build_paths(
+        [*c.rglob("*.so*"), *(RELEASE / "js").rglob("*.wasm")],
+        [*(source for source, _ in path_remaps()), str(Path.home())],
+    )
+    print("ok: the packaged library and modules record no path of this machine", flush=True)
     crates = package_crates(commit)
     package_docs()
     package_spec_and_guides(commit)
