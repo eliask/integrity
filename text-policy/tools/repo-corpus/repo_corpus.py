@@ -10,7 +10,8 @@ root outside the repository. Run from anywhere:
         run --sources sources.toml --root ROOT [--only NAME]... [--scan-only | --replay-only] [--force] [--allow-any-version]
     ... values   --sources sources.toml --root ROOT [--allow-any-version]
     ... controls --sources sources.toml --root ROOT [--allow-any-version]
-    ... tables   --sources sources.toml --root ROOT --page PAGE [--before LABEL=DIR[..DIR]]...
+    ... tables   --sources sources.toml --root ROOT --page PAGE
+    ... accommodate --sources sources.toml --root ROOT --only NAME --policy-file FILE
     ... findings --sources sources.toml --root ROOT --out FILE
     ... measure  --clone CLONE --commit REV --out PREFIX
     ... select   --sources sources.toml --measured DIR --out FILE
@@ -26,10 +27,11 @@ pull requests: `git --attr-source=COMMIT diff -U0 PARENT COMMIT` with --changed-
 --skip-binary, on the files each commit adds or modifies, as committed. It writes ROOT/results
 and skips what a run with the same build (and skip_binary=false for replays) finished unless
 --force is passed. --scan-only runs only the whole-tree scans and --replay-only runs only the
-pull-request replays. values
-admits the human-readable values of the Unicode-spanning members under prose and label;
-controls checks the positive controls; tables rewrites the evidence page's tables; findings
-groups refused places for review. measure and select made the Unicode-spanning choice: facts
+pull-request replays. values admits the human-readable values of the Unicode-spanning members
+under prose, the policy of a translated message; controls checks the positive controls; tables
+rewrites the evidence page's tables, with each refused place's class from classes.toml;
+accommodate replays a member's refused commits under a .text-policy and plants a defect under
+each of its path lines; findings groups refused places for review. measure and select made the Unicode-spanning choice: facts
 counts per candidate, then the greedy selection.
 """
 
@@ -109,9 +111,10 @@ def missing_objects(clone, commit):
 def build(sources=None, allow_any_version=True):
     """Build text-inspect and the C library from this checkout; return the text-inspect path.
     With sources, refuse a build of a commit other than the one it pins under text_inspect."""
+    # Target options apply to every package named, so --lib is what builds the C library.
     subprocess.run(["cargo", "build", "--release", "--locked", "--offline", "-p", "text-policy",
-                    "--bin", "text-inspect", "-p", "text-policy-ffi", "--target-dir", str(TARGET)],
-                   cwd=CHECKOUT, check=True)
+                    "-p", "text-policy-ffi", "--bin", "text-inspect", "--lib",
+                    "--target-dir", str(TARGET)], cwd=CHECKOUT, check=True)
     binary = TARGET / "release/text-inspect"
     if sources is not None and not allow_any_version:
         version = text_inspect(binary, ["--version"])[1].decode().strip()
@@ -698,58 +701,130 @@ def findings(args):
     print(f"{len(rows)} groups written to {args.out}")
 
 
+# The kinds of refusal class, in the order a refused commit is counted: one with any place of
+# kind a counts as a, else b, else c; classes.toml says what each asks of a repository.
+KINDS = ("a", "b", "c")
+
+
+def path_matches(pattern, path):
+    """Whether a path-line pattern of .text-policy matches the whole path, as text-inspect
+    reads it: a `**` level matches any number of levels, `*` any run and `?` one character
+    within a level."""
+    from fnmatch import fnmatchcase
+
+    def levels(pat, parts):
+        if not pat:
+            return not parts
+        if pat[0] == "**":
+            return any(levels(pat[1:], parts[skip:]) for skip in range(len(parts) + 1))
+        # fnmatch reads [ as a class; patterns never hold one, as text-inspect refuses it.
+        return bool(parts) and fnmatchcase(parts[0], pat[0]) and levels(pat[1:], parts[1:])
+
+    return levels(pattern.split("/"), path.split("/"))
+
+
+def load_classes(path):
+    with open(path, "rb") as file:
+        classes = tomllib.load(file)["class"]
+    for cls in classes:
+        if cls["kind"] not in KINDS:
+            raise SystemExit(f"{path}: class {cls['id']}: kind must be one of {', '.join(KINDS)}")
+    return classes
+
+
+def class_of(classes, member, path, rule, scalar):
+    """The first class whose repositories, paths, rules and characters all match the place."""
+    for cls in classes:
+        if (("members" not in cls or member in cls["members"]) and
+                ("rules" not in cls or rule in cls["rules"]) and
+                ("chars" not in cls or scalar in cls["chars"]) and
+                ("paths" not in cls or any(path_matches(p, path) for p in cls["paths"]))):
+            return cls
+    return None
+
+
+def refused_places(report):
+    """The refused places of one file's report as (path, rule, scalar): those on lines the
+    change adds, or for a file refused without one (a file that is not UTF-8, or a check that
+    kept only places on other lines) every place it kept."""
+    if report.get("outcome") != "refuse":
+        return []
+    items = report.get("places", {}).get("items", [])
+    places = []
+    for item in [i for i in items if i.get("changed")] or items:
+        for rule in item["rules"]:
+            rule = "encoding" if rule.startswith("invalid_encoding") else rule.split("@")[0]
+            scalar = item["message"].split(" ")[0] if item["message"].startswith("U+") else ""
+            places.append((report["path"], rule, scalar))
+    return places
+
+
+def replay_places(prefix):
+    """Each refused commit of a replay, with its refused places."""
+    lines = Path(f"{prefix}.replay.source.jsonl").read_text().splitlines()
+    for record in map(json.loads, lines[1:-1]):
+        if record.get("exit") == 1:
+            yield record["commit"], [p for report in record.get("reports", []) for p in refused_places(report)]
+
+
+def first_kind(classes, member, places):
+    """The kind a refused commit counts under: that of its first place of kind a, else b, else c."""
+    kinds = sorted((class_of(classes, member, *place) or {"kind": "?"})["kind"] for place in places)
+    return kinds[0] if kinds else "?"
+
+
+def classify(sources, results, classes):
+    """{class id: {corpus: refused commits}} over every replay, and the places no class takes."""
+    from collections import Counter, defaultdict
+    counts, unassigned = defaultdict(Counter), Counter()
+    members = [("flagship", m) for m in sources["flagship"]] + \
+        [("unicode", m) for m in sources["candidate"] if "step" in m]
+    rank = {kind: at for at, kind in enumerate(KINDS)}
+    for corpus, member in members:
+        name = clone_name(member["url"])
+        for commit, places in replay_places(results / name):
+            found = []
+            for path, rule, scalar in places:
+                cls = class_of(classes, name, path, rule, scalar)
+                if cls is None:
+                    top = "/".join(path.split("/")[:2])
+                    unassigned[(name, top, rule, scalar)] += 1
+                else:
+                    found.append((rank[cls["kind"]], classes.index(cls), cls["id"]))
+            if found:
+                counts[min(found)[2]][corpus] += 1
+            elif not places:
+                unassigned[(name, "(no refused place)", "", commit)] += 1
+    return counts, unassigned
+
+
+def classes_table(sources, results, classes):
+    counts, unassigned = classify(sources, results, classes)
+    if unassigned:
+        for (name, top, rule, scalar), n in sorted(unassigned.items())[:60]:
+            print(f"unassigned: {name} {top} {rule} {scalar} ({n})")
+        raise SystemExit(f"{len(unassigned)} groups of refused places have no class in classes.toml")
+    rows = ["| Class | Kind | Flagship commits | Unicode-spanning commits |", "| --- | --- | ---: | ---: |"]
+    totals = {"flagship": 0, "unicode": 0}
+    for kind in KINDS:
+        for cls in sorted((c for c in classes if c["kind"] == kind),
+                          key=lambda c: -sum(counts[c["id"]].values())):
+            got = counts[cls["id"]]
+            if not got:
+                continue
+            rows.append(f"| {cls['what']} | {kind} | {got['flagship']:,} | {got['unicode']:,} |")
+            for corpus in totals:
+                totals[corpus] += got[corpus]
+    rows.append(f"| All refused commits | | {totals['flagship']:,} | {totals['unicode']:,} |")
+    return "\n".join(rows), totals
+
+
 TABLE = re.compile(r"(<!-- BEGIN TABLE: ([a-z0-9-]+) -->\n).*?(\n<!-- END TABLE: \2 -->)", re.S)
 
 
 def replay_totals(prefix, policy):
     lines = Path(f"{prefix}.replay.{policy}.jsonl").read_text().splitlines()
     return json.loads(lines[0]), json.loads(lines[-1])["totals"]
-
-
-def flagged(path, outcomes=("refuse", "attention")):
-    """Paths a whole-tree check flagged, or None when the results are missing."""
-    try:
-        return {json.loads(line)["path"] for line in open(path) if json.loads(line)["outcome"] in outcomes}
-    except OSError:
-        return None
-
-
-def replay_exits(path):
-    """Each checked commit's exit status in a complete replay, or None when it is missing or
-    unfinished."""
-    try:
-        lines = Path(path).read_text().splitlines()
-    except OSError:
-        return None
-    if not lines or "totals" not in json.loads(lines[-1]):
-        return None
-    return {record["commit"]: record.get("exit") for record in map(json.loads, lines[1:-1]) if "exit" in record}
-
-
-def compare_table(members, before, after):
-    """Files and commits newly accepted and newly refused between two runs, per repository."""
-    rows = ["| Repository | Check | Newly accepted | Newly refused |", "| --- | --- | ---: | ---: |"]
-    for url in members:
-        name = clone_name(url)
-        repo = url.removeprefix("https://").removesuffix(".git").removeprefix("github.com/")
-        for check, kind in (("source", "tree"), ("prose", "tree"), ("review", "tree"),
-                            ("source", "replay"), ("prose", "replay")):
-            if kind == "tree":
-                old, new = flagged(before / f"{name}.{check}.jsonl"), flagged(after / f"{name}.{check}.jsonl")
-                label = f"`{check}`, files in the tree" if check != "review" else "review, files warned"
-            else:
-                # Only commits both replays checked count, so a changed window does not.
-                old = replay_exits(before / f"{name}.replay.{check}.jsonl")
-                new = replay_exits(after / f"{name}.replay.{check}.jsonl")
-                if old is not None and new is not None:
-                    both = old.keys() & new.keys()
-                    old = {commit for commit in both if old[commit] == 1}
-                    new = {commit for commit in both if new[commit] == 1}
-                label = f"`{check}`, commits replayed"
-            if old is None or new is None or (old == new):
-                continue
-            rows.append(f"| {repo} | {label} | {len(old - new):,} | {len(new - old):,} |")
-    return "\n".join(rows)
 
 
 def tables(args):
@@ -822,39 +897,148 @@ def tables(args):
                 rows.append(f"| {repo} | " + " | ".join(f"{c:,}" for c in cells) + " |")
         census_tables[table] = "\n".join(rows)
     from collections import defaultdict
-    merged = defaultdict(lambda: [0, 0, set()])
+    # Each extracted value is checked as the translated message it is, under prose; inventories
+    # and keyboard definitions are not text a person wrote.
+    classes_list = load_classes(args.classes)
+    merged = defaultdict(lambda: [0, set()])
     for member in sources["candidate"]:
-        path = args.root / "values" / f"{clone_name(member['url'])}.json"
+        name = clone_name(member["url"])
+        path = args.root / "values" / f"{name}.json"
         if "step" not in member or not path.exists():
             continue
         for group in json.loads(path.read_text())["groups"]:
-            # Paragraph-long values make line breaks and spacing expected label refusals, and
-            # inventories and keyboard definitions are not text a person wrote.
-            if (group["decision"] == "repaired" and group["policy"] == "prose") or \
-                    group["kind"] in ("character inventory", "keyboard definition") or \
-                    group["rule"] in ("line-breaks", "repeated-spaces", "outer-whitespace",
-                                      "line-end-whitespace"):
+            if group["policy"] != "prose" or group["decision"] != "refused" or \
+                    group["kind"] in ("character inventory", "keyboard definition"):
                 continue
-            key = (group["policy"], group["decision"], group["rule"], group["kind"], group["script"])
+            rule = group["rule"].split("@")[0]
+            cls = class_of(classes_list, name, group["examples"][0]["path"], rule, group["scalar"])
+            if cls is None:
+                raise SystemExit(f"classes.toml: no class for {name} {group['examples'][0]['path']} "
+                                 f"{rule} {group['scalar']}")
+            key = (cls["what"], cls["kind"], rule, group["kind"])
             merged[key][0] += group["distinct_values"]
-            merged[key][1] += group["occurrences"]
-            merged[key][2].add(member["url"].removeprefix("https://github.com/").removesuffix(".git"))
-    rows = ["| Policy | Decision | Rule | Kind of value | Script around it | Distinct values | Occurrences | Repositories |",
-            "| --- | --- | --- | --- | --- | ---: | ---: | ---: |"]
-    for key, (distinct, occurrences, repos) in sorted(merged.items(), key=lambda kv: (kv[0][0], kv[0][1], -kv[1][0])):
+            merged[key][1].add(member["url"].removeprefix("https://github.com/").removesuffix(".git"))
+    rows = ["| Class | Kind | Rule | Kind of value | Distinct values | Repositories |",
+            "| --- | --- | --- | --- | ---: | ---: |"]
+    for (what, kind, rule, value_kind), (distinct, repos) in \
+            sorted(merged.items(), key=lambda kv: (kv[0][1], -kv[1][0])):
         if distinct >= args.min_values:
-            rows.append(f"| `{key[0]}` | {key[1]} | `{key[2]}` | {key[3]} | {key[4]} | {distinct:,} | "
-                        f"{occurrences:,} | {len(repos)} |")
+            rows.append(f"| {what} | {kind} | `{rule}` | {value_kind} | {distinct:,} | {len(repos)} |")
     values_table = "\n".join(rows)
-    generated = {"flagship": flagship, "unicode": unicode_table, "values": values_table, **census_tables}
-    for spec in args.before or []:
-        label, _, directories = spec.partition("=")
-        before, _, after = directories.partition("..")
-        generated[f"compare-{label}"] = compare_table(members, Path(before), Path(after) if after else results)
+    classes, totals = classes_table(sources, results, classes_list)
+    refused = {"flagship": 0, "unicode": 0}
+    for corpus, member in [("flagship", m) for m in sources["flagship"]] + \
+            [("unicode", m) for m in sources["candidate"] if "step" in m]:
+        refused[corpus] += replay_totals(results / clone_name(member["url"]), "source")[1]["exit"].get("1", 0)
+    if refused != totals:
+        raise SystemExit(f"the classes count {totals} refused commits, the replays {refused}")
+    generated = {"flagship": flagship, "unicode": unicode_table, "values": values_table, "classes": classes,
+                 **census_tables}
     page = args.page.read_text()
     page = TABLE.sub(lambda m: (m.group(1) + generated[m.group(2)] + m.group(3)) if m.group(2) in generated else m.group(0), page)
     args.page.write_text(page)
     print("\n\n".join(generated.values()))
+
+
+PLANTED = "planted \u202egpj.exe\n"
+
+
+def accommodate(args):
+    """Replay each commit the run refused under a repository's .text-policy, then plant a
+    right-to-left override under each of its path lines: on a new line of a file a policy line
+    matches, or in a new file beside the files a skip line names."""
+    from collections import Counter
+    with open(args.sources, "rb") as file:
+        sources = tomllib.load(file)
+    binary = build(sources, args.allow_any_version)
+    classes = load_classes(args.classes)
+    name = args.only
+    clone, prefix = args.root / "clones" / f"{name}.git", args.root / "results" / name
+    policy = args.policy_file.resolve()
+    lines = [line.split(None, 1) for line in policy.read_text().splitlines()
+             if line.strip() and not line.startswith("#") and len(line.split(None, 1)) == 2]
+    work = args.root / "work" / f"{name}-accommodate"
+    blobs = Blobs(clone)
+    before, after, matched = Counter(), Counter(), {}
+    for commit, places in replay_places(prefix):
+        before[first_kind(classes, name, places)] += 1
+        parents = git(clone, "rev-list", "--parents", "-n", "1", commit).decode().split()[1:]
+        parent = parents[0] if parents else EMPTY_TREE
+        entries = changed_entries(clone, parent, commit)
+        for _, sha, path in entries:
+            shown = path.decode("utf-8", "backslashreplace")
+            for pattern, _ in lines:
+                if path_matches(pattern, shown):
+                    matched.setdefault(pattern, (commit, sha, shown))
+                    break
+        if work.exists():
+            shutil.rmtree(work)
+        work.mkdir(parents=True)
+        write_files(blobs, work, entries)
+        patch = work.parent / f"{name}-accommodate.patch"
+        patch.write_bytes(git(clone, f"--attr-source={commit}", "diff", "-U0", "--no-color", "--no-ext-diff",
+                              "--no-textconv", parent, commit))
+        status, out, _ = text_inspect(binary, ["--policy", str(policy), "--changed-lines", str(patch),
+                                               "--format", "jsonl"], cwd=work)
+        if status == 1:
+            still = [place for doc in map(json.loads, out.splitlines()) for place in refused_places(doc)]
+            kind = first_kind(classes, name, still)
+            after[kind] += 1
+            if kind != "a":
+                print(f"still refused, {kind}: {commit} {sorted({p[0] for p in still})[:3]}")
+        elif status != 0:
+            raise SystemExit(f"{commit}: text-inspect exited {status}")
+    counts = lambda kinds: ", ".join(f"{n} of kind {k}" for k, n in sorted(kinds.items())) or "none"
+    summary = (f"Refused commits with `source`: {sum(before.values())} ({counts(before)}); with "
+               f"[{policy.name}](../../../tools/repo-corpus/accommodations/{policy.name}): "
+               f"{sum(after.values())} ({counts(after)}).")
+    print(summary)
+    shown = []
+    # The negative witnesses, one per file planted.
+    planted = set()
+    for pattern, value in lines:
+        if pattern not in matched:
+            print(f"no refused commit touched {pattern}; nothing to plant")
+            continue
+        commit, sha, path = matched[pattern]
+        if work.exists():
+            shutil.rmtree(work)
+        work.mkdir(parents=True)
+        if value == "skip":
+            path = f"{path.rsplit('/', 1)[0]}/planted.txt" if "/" in path else "planted.txt"
+            text = b""
+        else:
+            text = blobs.get(sha) or b""
+            if text and not text.endswith(b"\n"):
+                text += b"\n"
+        if path in planted:
+            continue
+        planted.add(path)
+        target = work / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(text + PLANTED.encode())
+        added = text.count(b"\n") + 1
+        old = f"--- a/{path}" if text else "new file mode 100644\n--- /dev/null"
+        diff = (f"diff --git a/{path} b/{path}\n{old}\n+++ b/{path}\n"
+                f"@@ -{added - 1},0 +{added} @@\n+{PLANTED}")
+        patch = work.parent / f"{name}-accommodate.patch"
+        patch.write_text(diff)
+        shutil.copy(policy, work / ".text-policy")
+        status, out, _ = text_inspect(binary, ["--policy", ".text-policy", "--changed-lines", str(patch)], cwd=work)
+        # The verdict and each refused place; the report's next steps are the same every time.
+        kept = [line for line in out.decode("utf-8", "backslashreplace").splitlines()
+                if line.startswith(path) and ("error[" in line or ": refused" in line or "not checked" in line)]
+        shown += [f"$ # planted under {pattern}", *kept, f"exit {status}"]
+    print("\n".join(shown))
+    if args.page:
+        block = f"{summary}\n\n```text\n" + "\n".join(shown) + "\n```"
+        marker = re.compile(rf"(<!-- BEGIN WITNESS: {re.escape(policy.stem)} -->\n).*?(<!-- END WITNESS: {re.escape(policy.stem)} -->)", re.S)
+        page = args.page.read_text()
+        if not marker.search(page):
+            raise SystemExit(f"{args.page} has no WITNESS block for {policy.stem}")
+        args.page.write_text(marker.sub(lambda m: m.group(1) + block + "\n" + m.group(2), page))
+    blobs.close()
+    shutil.rmtree(work, ignore_errors=True)
 
 
 XML_VALUE = re.compile(r"<([\w:-]+)[^<>]*>([^<>]*[^<>\s][^<>]*)</\1>")
@@ -932,7 +1116,7 @@ def extract_values(kind, text):
 
 def values(args):
     """Extract the human-readable values of the Unicode-spanning members and admit each
-    distinct value under prose and label through the C library."""
+    distinct value under prose, the policy of a translated message, through the C library."""
     import sys
     from collections import Counter
     with open(args.sources, "rb") as file:
@@ -942,7 +1126,7 @@ def values(args):
     os.environ["TEXT_POLICY_LIB"] = str(TARGET / "release/libtext_policy_ffi.so")
     import text_policy
     policies = {}
-    for preset in ("prose", "label"):
+    for preset in ("prose",):
         pinned = text_inspect(binary, ["--print-policy-string", "--policy", preset])[1].decode().strip()
         policies[preset] = text_policy.Policy.parse(pinned)
     cap = 1 << 20
@@ -1071,9 +1255,9 @@ def main():
     p.add_argument("--sources", required=True, type=Path)
     p.add_argument("--root", required=True, type=Path)
     p.add_argument("--page", required=True, type=Path)
-    p.add_argument("--min-values", type=int, default=150, help="smallest group the values table lists")
-    p.add_argument("--before", action="append", help="LABEL=BEFORE[..AFTER]: results of an earlier build, "
-                   "compared with AFTER (default the run's results) in the table compare-LABEL")
+    p.add_argument("--min-values", type=int, default=20, help="smallest group the values table lists")
+    p.add_argument("--classes", type=Path, default=Path(__file__).resolve().parent / "classes.toml",
+                   help="the disposition of each kind of refused place")
     p = sub.add_parser("values", help="admit the extracted values of the Unicode members")
     p.add_argument("--sources", required=True, type=Path)
     p.add_argument("--root", required=True, type=Path)
@@ -1082,6 +1266,15 @@ def main():
     p = sub.add_parser("controls", help="check that the real defects listed in sources.toml are found")
     p.add_argument("--sources", required=True, type=Path)
     p.add_argument("--root", required=True, type=Path)
+    p.add_argument("--allow-any-version", action="store_true", help=ANY_VERSION)
+    p = sub.add_parser("accommodate", help="replay a member's refused commits under a .text-policy "
+                       "and plant a defect under each of its path lines")
+    p.add_argument("--sources", required=True, type=Path)
+    p.add_argument("--root", required=True, type=Path)
+    p.add_argument("--only", required=True, help="the member's clone name")
+    p.add_argument("--policy-file", required=True, type=Path)
+    p.add_argument("--page", type=Path, help="write the result into the page's WITNESS block for the file")
+    p.add_argument("--classes", type=Path, default=Path(__file__).resolve().parent / "classes.toml")
     p.add_argument("--allow-any-version", action="store_true", help=ANY_VERSION)
     p = sub.add_parser("select")
     p.add_argument("--sources", required=True, type=Path)
@@ -1092,7 +1285,8 @@ def main():
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--commit", required=True)
     args = parser.parse_args()
-    {"measure": measure, "select": select, "run": run, "findings": findings, "tables": tables, "values": values, "controls": controls}[args.operation](args)
+    {"measure": measure, "select": select, "run": run, "findings": findings, "tables": tables, "values": values, "controls": controls,
+     "accommodate": accommodate}[args.operation](args)
 
 
 if __name__ == "__main__":

@@ -4,19 +4,13 @@
 # built or run.
 
 [run]
-# Whole-tree scans and value checks use text-inspect built from this commit of this repository.
-text_inspect = "9d3b4ce9acc2a2753ba990e1005024290579da75"
-# Pull-request replays run the documented PR command (without --skip-binary) using text-inspect
-# built from this commit, which includes the incomplete-change decoding fix, round 5, backprop and
-# TRIAL-FRICTION.
-replay_text_inspect = "d69c52384441600f0a41fc504837bac88888bacb"
-# Earlier builds whose results the evidence page compares or still uses, by the rule round
-# they end; pages name builds this way, since they never cite this repository's commits.
-builds = { "570f0ff5d1bddcbf68920ac8ed3ba9e5f67c46f7" = "before RULES4B", "a41214664007d74158237c42525c19ecadc6dd37" = "after RULES4B", "9d3b4ce9acc2a2753ba990e1005024290579da75" = "after RULES4C", "d69c52384441600f0a41fc504837bac88888bacb" = "after round 5 and TRIAL-FRICTION" }
+# Every scan, replay and value check uses text-inspect and the C library that repo_corpus.py
+# builds from this commit of this repository; run it from a checkout of this commit.
+text_inspect = "7a1dfc724f9ed702e69656b354dd6473de301686"
 # The selection below was measured with text-inspect facts from this commit.
 measured_with = "c18686ddf053d0c768422fc66d6796d10a9468fc"
 # Unicode-spanning members replay their commits since this date with source, from clones
-# with history since unicode_clone_since; prose and label judge their extracted values.
+# with history since unicode_clone_since; prose judges their extracted values.
 # An exact instant: git fills a bare date with the current time of day.
 replay_since = "2025-12-24T00:00:00Z"
 unicode_clone_since = "2025-12-01"

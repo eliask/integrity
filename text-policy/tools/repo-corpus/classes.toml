@@ -1,0 +1,130 @@
+# The disposition of every place the pull-request replays refused, read by
+# `repo_corpus.py tables`, which fails while a refused place has no class.
+#
+# kind a: greenfield refuses. A defect or hazard in new text; the default refuses it.
+# kind b: legitimate going forward. New text needs it; a recipe's path line accepts it.
+# kind c: legacy only. Only old content or content kept on purpose does it; the default
+#         refuses it, and a path line in .text-policy names the repository's paths that have it.
+#
+# A place takes the first class whose members, paths (path-line patterns of .text-policy),
+# rules and chars (U+XXXX) all match; a refused commit counts once, under its first place of
+# kind a, else b, else c. `what` names the class in the evidence page's tables.
+
+[[class]]
+id = "test-data"
+kind = "c"
+what = "Test data"
+paths = ["**/test/**", "**/tests/**", "**/Test/**", "**/testdata/**", "**/testsuite/**",
+         "**/testData/**", "**/fixtures/**", "**/tap-snapshots/**", "**/__snapshots__/**",
+         "tsc/testdata/**", "tsc/internal/fourslash/**", "e2e-tests/**", "Lib/test/**", "t/**",
+         "**/test_*.py", "**/*_test.go"]
+
+[[class]]
+id = "legacy-encoding"
+kind = "c"
+what = "Legacy encodings"
+rules = ["encoding"]
+
+[[class]]
+id = "generated-and-vendored"
+kind = "c"
+what = "Generated and vendored files"
+paths = ["**/configure", "**/configure.orig", "build/ltmain.sh", "doc/*.0", "doc/*.info",
+         "po/en@boldquot.po", ".yarn/releases/**", "deps/crates/vendor/**", "libgrust/rustc-lib/**",
+         "resources/lib/**"]
+
+[[class]]
+id = "stray-file"
+kind = "a"
+what = "File committed by accident"
+members = ["gcc.gnu.org_git_gcc"]
+paths = ["gcc/J"]
+
+[[class]]
+id = "form-feed-not-alone"
+kind = "c"
+what = "Form feed not alone on its line"
+rules = ["source-controls"]
+chars = ["U+000C"]
+
+[[class]]
+id = "character-data"
+kind = "c"
+what = "Character lists and data"
+paths = ["contrib/unicode/**", "unicodetools/**", "common/uca/**", "common/collation/**",
+         "docs/site/**", "docs/unicode-conformance-audit.md", "packages/regex/**", "lib/hyperglot/**",
+         "pythainlp/**", "Doc/reference/lexical_analysis.rst", "gclusters/**", "tools/cldr-code/**",
+         "languages/data/**", "data/**", "tokenizers/**", "models/**", "evaluation/**", "movoc/**",
+         "ricelang/**", "pyidaungsu/**", "scripts/**", "js/src/**", "src/data/**", "aksharamukha/**",
+         "cldr-json/cldr-misc-full/**"]
+members = ["gcc.gnu.org_git_gcc", "unicode-org_unicodetools", "unicode-org_cldr", "milesj_emojibase",
+           "rosettatype_hyperglot", "PyThaiNLP_pythainlp", "python_cpython", "silnrsi_sldr",
+           "wikimedia_mediawiki", "hailaykidu_MoVoC", "kaunghtetsan275_ricelang", "gege-mn_gege-converter",
+           "virtualvinodh_aksharamukha-python", "unicode-org_cldr-json"]
+
+[[class]]
+id = "keyboard-definitions"
+kind = "c"
+what = "Keyboard definitions"
+members = ["keymanapp_keyboards"]
+
+[[class]]
+id = "embeddings-in-translations"
+kind = "c"
+what = "Embeddings in translations"
+rules = ["bidi-controls", "invisibles"]
+chars = ["U+202A", "U+202B", "U+202C"]
+
+[[class]]
+id = "vowel-separator-before-suffix"
+kind = "c"
+what = "Vowel separator before a suffix"
+rules = ["invisibles"]
+chars = ["U+180E"]
+
+[[class]]
+id = "marks-in-translations"
+kind = "b"
+what = "Marks in translations"
+rules = ["direction-marks", "soft-hyphens", "word-joiners"]
+paths = ["**/l10n/**", "**/i18n/**", "**/loc/**", "**/po/**", "**/xlf/**", "**/*.ftl", "**/*.dic",
+         "source/**", "common/main/**", "common/annotations/**", "common/annotationsDerived/**",
+         "common/rbnf/**", "cldr-json/**", "sldr/**", "data/countries.txt", "data/countries.json",
+         "data/strings/**", "android/app/src/main/res/**", "iphone/metadata/**", "languages/**",
+         "docs/openAPI.json", "includes/Rest/**", "*/browser/**", "*/devtools/**", "*/dom/**",
+         "*/netwerk/**", "*/security/**", "*/toolkit/**", "*/extensions/**", "*/mobile/**",
+         "*/services/**"]
+
+[[class]]
+id = "byte-order-mark"
+kind = "a"
+what = "Byte order mark inside a file"
+rules = ["invisibles"]
+chars = ["U+FEFF"]
+
+[[class]]
+id = "unassigned"
+kind = "a"
+what = "Unassigned code points"
+rules = ["unassigned"]
+
+[[class]]
+id = "detached-marks"
+kind = "a"
+what = "Mark with no letter"
+rules = ["detached-marks", "excessive-marks"]
+
+[[class]]
+id = "replacement-characters"
+kind = "a"
+what = "Replacement characters"
+rules = ["replacement-characters", "private-use"]
+
+[[class]]
+id = "hidden-characters"
+kind = "a"
+what = "Hidden characters with no role"
+rules = ["invisibles", "source-controls", "bidi-controls", "direction-marks", "soft-hyphens",
+         "word-joiners", "ideographic-space", "nonstandard-separators", "object-replacements",
+         "blank-substitutes", "tag-payloads", "controls-except-tab-lf", "paste-debris",
+         "line-end-whitespace"]
