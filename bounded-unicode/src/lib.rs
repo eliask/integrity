@@ -18,6 +18,9 @@ mod generated_scalar_names;
 pub mod grapheme;
 pub mod names;
 pub mod normalization;
+// The in-place sort text-policy shares, outside this crate's interface.
+#[doc(hidden)]
+pub mod sort;
 
 pub use anatomy::{
     DecodeFailure, DecodeFailureReason, DecodePrefixOutcome, DecodedScalar, GeneralCategory,

@@ -379,9 +379,10 @@ pub fn write_json(out: &mut dyn fmt::Write) -> fmt::Result {
         field(out, ",\"description\":", entry.description)?;
         field(out, ",\"id\":", entry.id)?;
         out.write_str(",\"rules\":{")?;
-        // JCS orders keys by UTF-16 code units, which for ASCII IDs is byte order.
+        // JCS orders keys by UTF-16 code units, which for ASCII IDs is byte order. A preset names
+        // each rule once, so the keys are distinct.
         let mut rules = preset_id.expansion().to_vec();
-        rules.sort_by_key(|(rule, _)| rule.as_str());
+        bounded_unicode::sort::sort_unstable_by_key(&mut rules, |(rule, _)| rule.as_str());
         for (j, (rule, action)) in rules.iter().enumerate() {
             comma(out, j)?;
             string(out, rule.as_str())?;

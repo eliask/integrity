@@ -439,7 +439,7 @@ impl Wanted {
             }
         }
         removed.retain(|c| !separators.iter().any(|(replaced, _)| replaced == c));
-        removed.sort_unstable();
+        bounded_unicode::sort::sort_unstable(&mut removed);
         let mut operations = Vec::new();
         if !removed.is_empty() {
             operations.push(Operation::Remove(Selector::scalars(removed)?));
@@ -448,7 +448,7 @@ impl Wanted {
         for name in Selector::names().filter(|name| self.named.contains(name)) {
             operations.push(Operation::Remove(Selector::from_name(name)?));
         }
-        separators.sort_unstable();
+        bounded_unicode::sort::sort_unstable(&mut separators);
         for (c, with) in separators {
             operations.push(Operation::Replace(Selector::scalars([c])?, with.to_owned()));
         }
@@ -468,7 +468,7 @@ impl Wanted {
         // NFKC spells ligatures itself.
         if !self.nfkc {
             let mut ligatures = self.ligatures.clone();
-            ligatures.sort_unstable();
+            bounded_unicode::sort::sort_unstable(&mut ligatures);
             for c in ligatures {
                 let letters = LIGATURES.iter().find(|&&(l, _)| l == c).map(|&(_, s)| s)?;
                 operations.push(Operation::Replace(
@@ -786,7 +786,7 @@ pub fn suggest_cleaning<'a>(
             .chars()
             .filter(|&c| crate::c1::is_c1(c) && !wanted.by_hand.contains(&c))
             .collect();
-        scalars.sort_unstable();
+        bounded_unicode::sort::sort_unstable(&mut scalars);
         scalars.dedup();
         if !scalars.is_empty() {
             suggestion.manual.push(Manual::C1CodePage);
