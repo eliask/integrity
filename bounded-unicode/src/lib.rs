@@ -503,6 +503,8 @@ pub(crate) struct EditionBackend {
     pub standardized_variants: &'static [u32],
     pub has_ivd_data: bool,
     #[cfg(feature = "ivd")]
+    pub ivd_selector_sets: &'static [u32],
+    #[cfg(feature = "ivd")]
     pub ivd_block_first: &'static [u32],
     #[cfg(feature = "ivd")]
     pub ivd_block_offsets: &'static [u16],
@@ -657,6 +659,8 @@ macro_rules! edition_backend {
             standardized_variants: $properties::STANDARDIZED_VARIANTS,
             has_ivd_data: cfg!(feature = "ivd"),
             #[cfg(feature = "ivd")]
+            ivd_selector_sets: $properties::IVD_SELECTOR_SETS,
+            #[cfg(feature = "ivd")]
             ivd_block_first: $properties::IVD_BLOCK_FIRST,
             #[cfg(feature = "ivd")]
             ivd_block_offsets: $properties::IVD_BLOCK_OFFSETS,
@@ -722,48 +726,74 @@ const fn pack_variation_selector(selector: char) -> Option<u32> {
     }
 }
 
+/// The first selector of Ideographic Variation Sequences; the tables hold VS17 to VS48.
 #[cfg(feature = "ivd")]
-fn contains_delta_packed(firsts: &[u32], offsets: &[u16], stream: &[u8], target: u32) -> bool {
-    let next = firsts.partition_point(|&first| first <= target);
-    let Some(block_idx) = next.checked_sub(1) else {
+const IVD_FIRST_SELECTOR: u32 = 0xE0100;
+
+/// Whether `(base, selector)` is a registered Ideographic Variation Sequence. Each base is one
+/// byte in its block of the stream: its gap from the previous base in the top three bits (0 when
+/// a ULEB128 gap follows; ignored for a block's first base) and its selector set below.
+#[cfg(feature = "ivd")]
+fn is_ivd_sequence(backend: &EditionBackend, base: char, selector: char) -> bool {
+    let Some(bit) = (selector as u32)
+        .checked_sub(IVD_FIRST_SELECTOR)
+        .filter(|&bit| bit < 32)
+    else {
         return false;
     };
-    let Some(&first) = firsts.get(block_idx) else {
+    let target = base as u32;
+    let firsts = backend.ivd_block_first;
+    let Some(block) = firsts
+        .partition_point(|&first| first <= target)
+        .checked_sub(1)
+    else {
         return false;
     };
-    if first == target {
-        return true;
-    }
-    let (Some(&start), Some(&end)) = (offsets.get(block_idx), offsets.get(block_idx + 1)) else {
+    let (Some(&first), Some(&start), Some(&end)) = (
+        firsts.get(block),
+        backend.ivd_block_offsets.get(block),
+        backend.ivd_block_offsets.get(block + 1),
+    ) else {
         return false;
     };
-    let Some(mut slice) = stream.get(usize::from(start)..usize::from(end)) else {
+    let Some(mut slice) = backend.ivd_stream.get(usize::from(start)..usize::from(end)) else {
         return false;
     };
     let mut cur = first;
-    while !slice.is_empty() && cur < target {
-        let mut delta = 0u32;
-        let mut shift = 0u32;
-        loop {
-            let Some((&byte, rest)) = slice.split_first() else {
+    let mut head = true;
+    while let Some((&byte, rest)) = slice.split_first() {
+        slice = rest;
+        if !head {
+            let mut gap = u32::from(byte >> 5);
+            if gap == 0 {
+                let mut shift = 0u32;
+                loop {
+                    let Some((&b, rest)) = slice.split_first() else {
+                        return false;
+                    };
+                    slice = rest;
+                    if shift > 28 {
+                        return false;
+                    }
+                    gap |= u32::from(b & 0x7F) << shift;
+                    if b & 0x80 == 0 {
+                        break;
+                    }
+                    shift += 7;
+                }
+            }
+            let Some(next) = cur.checked_add(gap) else {
                 return false;
             };
-            slice = rest;
-            if shift > 28 {
-                return false;
-            }
-            delta |= u32::from(byte & 0x7F) << shift;
-            if (byte & 0x80) == 0 {
-                break;
-            }
-            shift += 7;
+            cur = next;
         }
-        let Some(next_val) = cur.checked_add(delta) else {
-            return false;
-        };
-        cur = next_val;
-        if cur == target {
-            return true;
+        head = false;
+        if cur >= target {
+            return cur == target
+                && backend
+                    .ivd_selector_sets
+                    .get(usize::from(byte & 0x1F))
+                    .is_some_and(|&set| set >> bit & 1 == 1);
         }
     }
     false
@@ -1265,14 +1295,7 @@ impl Edition {
             return Some(VariationSequenceKind::Standardized);
         }
         #[cfg(feature = "ivd")]
-        if self.has_ivd_data()
-            && contains_delta_packed(
-                self.backend.ivd_block_first,
-                self.backend.ivd_block_offsets,
-                self.backend.ivd_stream,
-                packed,
-            )
-        {
+        if self.has_ivd_data() && is_ivd_sequence(self.backend, base, selector) {
             return Some(VariationSequenceKind::Ideographic);
         }
         if self.has_emoji_data()
@@ -1629,11 +1652,13 @@ mod tests {
     ];
     static TEST_STANDARDIZED_VARIANTS: &[u32] = &[((0x41u32) << 9) | 5]; // ('A', '\u{FE00}')
     #[cfg(feature = "ivd")]
-    static TEST_IVD_BLOCK_FIRST: &[u32] = &[((0x42u32) << 9) | 21]; // ('B', '\u{E0100}')
+    static TEST_IVD_SELECTOR_SETS: &[u32] = &[1]; // U+E0100 alone
     #[cfg(feature = "ivd")]
-    static TEST_IVD_BLOCK_OFFSETS: &[u16] = &[0, 0];
+    static TEST_IVD_BLOCK_FIRST: &[u32] = &[0x42]; // 'B'
     #[cfg(feature = "ivd")]
-    static TEST_IVD_STREAM: &[u8] = &[];
+    static TEST_IVD_BLOCK_OFFSETS: &[u16] = &[0, 1];
+    #[cfg(feature = "ivd")]
+    static TEST_IVD_STREAM: &[u8] = &[0];
 
     #[cfg(feature = "emoji")]
     static TEST_EMOJI_RECORDS: &[(u16, u8, u8)] = &[
@@ -1698,6 +1723,8 @@ mod tests {
         decompose_hangul: test_decompose_hangul,
         standardized_variants: TEST_STANDARDIZED_VARIANTS,
         has_ivd_data: cfg!(feature = "ivd"),
+        #[cfg(feature = "ivd")]
+        ivd_selector_sets: TEST_IVD_SELECTOR_SETS,
         #[cfg(feature = "ivd")]
         ivd_block_first: TEST_IVD_BLOCK_FIRST,
         #[cfg(feature = "ivd")]
@@ -2102,6 +2129,42 @@ mod tests {
             TEST_EDITION.registered_variation_sequence('0', '\u{FE00}'),
             None
         );
+    }
+
+    #[cfg(all(feature = "edition-u18", feature = "ivd"))]
+    #[test]
+    fn ivd_tables_hold_exactly_the_registered_sequences() {
+        let registered: std::collections::HashSet<(u32, u32)> =
+            include_str!("../tools/ucd-18.0.0/IVD_Sequences.txt")
+                .lines()
+                .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
+                .map(|line| {
+                    let mut scalars = line.split(';').next().unwrap().split_whitespace();
+                    let mut next = || u32::from_str_radix(scalars.next().unwrap(), 16).unwrap();
+                    (next(), next())
+                })
+                .collect();
+        // 39,509 rows register 29,642 distinct sequences, some in several collections.
+        assert_eq!(registered.len(), 29642);
+        // Every registered base and its neighbours, with every ideographic selector the tables
+        // hold and the first one beyond.
+        let bases: std::collections::BTreeSet<u32> = registered
+            .iter()
+            .flat_map(|&(base, _)| base.saturating_sub(2)..=base + 2)
+            .collect();
+        for base in bases.into_iter().filter_map(char::from_u32) {
+            for selector in (0xE0100..=0xE0120).filter_map(char::from_u32) {
+                let expected = registered.contains(&(base as u32, selector as u32));
+                assert_eq!(
+                    Edition::U18.registered_variation_sequence(base, selector)
+                        == Some(VariationSequenceKind::Ideographic),
+                    expected,
+                    "(U+{:04X}, U+{:04X})",
+                    base as u32,
+                    selector as u32
+                );
+            }
+        }
     }
 
     #[test]
