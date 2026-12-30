@@ -7,13 +7,18 @@ ignored, so diffs are those of a clean CI runner. Keep clones and results under 
 root outside the repository. Run from anywhere:
 
     uv run --offline --no-project python -I text-policy/tools/repo-corpus/repo_corpus.py \\
-        run --sources sources.toml --root ROOT --text-inspect BIN [--only NAME]... [--scan-only | --replay-only] [--force] [--allow-any-version]
-    ... values   --sources sources.toml --root ROOT --text-inspect BIN --lib LIB --binding DIR
-    ... controls --sources sources.toml --root ROOT --text-inspect BIN
+        run --sources sources.toml --root ROOT [--only NAME]... [--scan-only | --replay-only] [--force] [--allow-any-version]
+    ... values   --sources sources.toml --root ROOT [--allow-any-version]
+    ... controls --sources sources.toml --root ROOT [--allow-any-version]
     ... tables   --sources sources.toml --root ROOT --page PAGE [--before LABEL=DIR[..DIR]]...
     ... findings --sources sources.toml --root ROOT --out FILE
-    ... measure  --clone CLONE --commit REV --text-inspect BIN --out PREFIX
+    ... measure  --clone CLONE --commit REV --out PREFIX
     ... select   --sources sources.toml --measured DIR --out FILE
+
+run, values, controls and measure first build text-inspect and the C library from the checkout
+this script is in, and run, values and controls refuse a build of any commit other than the
+one sources.toml pins under text_inspect unless --allow-any-version is passed: a prebuilt
+binary that is stale gives stale verdicts silently.
 
 run clones every member of sources.toml under ROOT/clones, scans its pinned tree whole with
 source, prose and the default review (passing --skip-binary), and replays its commits as
@@ -38,6 +43,10 @@ import subprocess
 import tempfile
 import tomllib
 
+CHECKOUT = Path(__file__).resolve().parents[3]
+# A target directory of its own, so other builds in the checkout cannot replace the binary a
+# long run is using.
+TARGET = CHECKOUT / "target/repo-corpus"
 # Every file up to 8 MiB is checked: ft/cli-w2's default --input-bytes, which master's
 # 128 KiB default would leave large sources and translation catalogs unchecked.
 INPUT_BYTES = 8388608
@@ -95,6 +104,22 @@ class Blobs:
 def missing_objects(clone, commit):
     out = git(clone, "rev-list", "--objects", "--missing=print", "--no-walk", commit)
     return {line[1:].split(b" ")[0].decode("ascii") for line in out.splitlines() if line.startswith(b"?")}
+
+
+def build(sources=None, allow_any_version=True):
+    """Build text-inspect and the C library from this checkout; return the text-inspect path.
+    With sources, refuse a build of a commit other than the one it pins under text_inspect."""
+    subprocess.run(["cargo", "build", "--release", "--locked", "--offline", "-p", "text-policy",
+                    "--bin", "text-inspect", "-p", "text-policy-ffi", "--target-dir", str(TARGET)],
+                   cwd=CHECKOUT, check=True)
+    binary = TARGET / "release/text-inspect"
+    if sources is not None and not allow_any_version:
+        version = text_inspect(binary, ["--version"])[1].decode().strip()
+        expected = sources["run"]["text_inspect"]
+        if f"({expected})" not in version:
+            raise SystemExit(f"this checkout builds {version!r}; sources.toml pins {expected}. "
+                             "Check out that commit, or pass --allow-any-version.")
+    return binary
 
 
 def text_inspect(binary, args, cwd=None):
@@ -158,7 +183,7 @@ def measure(args):
     try:
         with open(f"{args.out}.summary.json", "wb") as out:
             counts["facts_exit"] = subprocess.run(
-                ["nice", "-n", "19", args.text_inspect, "facts", "--samples", samples.name,
+                ["nice", "-n", "19", build(), "facts", "--samples", samples.name,
                  "--input-bytes", str(INPUT_BYTES), "--results", f"{args.out}.results.jsonl",
                  "--overwrite"], stdout=out, check=False).returncode
     finally:
@@ -545,11 +570,8 @@ def run(args):
     settings = sources["run"]
     if args.scan_only and args.replay_only:
         raise SystemExit("pass at most one of --scan-only and --replay-only")
-    version = text_inspect(args.text_inspect, ["--version"])[1].decode().strip()
-    if not args.allow_any_version:
-        expected = settings.get("replay_text_inspect", settings["text_inspect"]) if args.replay_only else settings["text_inspect"]
-        if f"({expected})" not in version:
-            raise SystemExit(f"{args.text_inspect} is {version!r}; sources.toml pins {expected}")
+    binary = build(sources, args.allow_any_version)
+    version = text_inspect(binary, ["--version"])[1].decode().strip()
     jobs = []
     for member in sources["flagship"]:
         jobs.append((member["url"], member["clone_since"],
@@ -589,12 +611,12 @@ def run(args):
                 summary = {}
             if args.force or summary.get("version") != version or summary.get("commit") != new:
                 print(f"{name}: scan {new}", flush=True)
-                summary = scan_commit(clone, new, args.text_inspect, args.root / "trees" / name, prefix)
+                summary = scan_commit(clone, new, binary, args.root / "trees" / name, prefix)
             print(json.dumps({check: value["outcomes"] for check, value in summary["checks"].items()}), flush=True)
         if args.scan_only:
             continue
         print(f"{name}: replay {len(commits)} commits with {', '.join(policies)}", flush=True)
-        totals = replay_commits(clone, commits, args.text_inspect, policies, args.root / "work" / name,
+        totals = replay_commits(clone, commits, binary, policies, args.root / "work" / name,
                                 prefix, header)
         print(json.dumps(totals), flush=True)
 
@@ -735,6 +757,13 @@ def tables(args):
     with open(args.sources, "rb") as file:
         sources = tomllib.load(file)
     results = args.root / "results"
+    pin = f"({sources['run']['text_inspect']})"
+    for member in sources["flagship"] + [m for m in sources["candidate"] if "step" in m]:
+        prefix = results / clone_name(member["url"])
+        for version in (json.loads(Path(f"{prefix}.scan.json").read_text())["version"],
+                        replay_totals(prefix, "source")[0]["version"]):
+            if pin not in version:
+                raise SystemExit(f"{prefix}: results from {version!r}; sources.toml pins {pin}")
     rows = ["| Language | Repository | Release tags | Commits | Refused | Stopped | Files | Files refused | "
             "Too large |", "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for member in sources["flagship"]:
@@ -822,13 +851,6 @@ def tables(args):
         label, _, directories = spec.partition("=")
         before, _, after = directories.partition("..")
         generated[f"compare-{label}"] = compare_table(members, Path(before), Path(after) if after else results)
-    builds = {}
-    for url in members:
-        header = json.loads(Path(f"{results / clone_name(url)}.replay.source.jsonl").read_text().splitlines()[0])
-        commit = header["version"].split("(")[-1].rstrip(")")
-        builds.setdefault(sources["run"]["builds"].get(commit, commit), []).append(
-            url.removeprefix("https://").removesuffix(".git").removeprefix("github.com/"))
-    generated["replay-builds"] = "\n".join(f"- **{build}:** {', '.join(repos)}" for build, repos in builds.items())
     page = args.page.read_text()
     page = TABLE.sub(lambda m: (m.group(1) + generated[m.group(2)] + m.group(3)) if m.group(2) in generated else m.group(0), page)
     args.page.write_text(page)
@@ -913,14 +935,15 @@ def values(args):
     distinct value under prose and label through the C library."""
     import sys
     from collections import Counter
-    sys.path.insert(0, str(args.binding))
-    os.environ["TEXT_POLICY_LIB"] = str(args.lib)
-    import text_policy
     with open(args.sources, "rb") as file:
         sources = tomllib.load(file)
+    binary = build(sources, args.allow_any_version)
+    sys.path.insert(0, str(CHECKOUT / "text-policy-ffi/bindings/python"))
+    os.environ["TEXT_POLICY_LIB"] = str(TARGET / "release/libtext_policy_ffi.so")
+    import text_policy
     policies = {}
     for preset in ("prose", "label"):
-        pinned = text_inspect(args.text_inspect, ["--print-policy-string", "--policy", preset])[1].decode().strip()
+        pinned = text_inspect(binary, ["--print-policy-string", "--policy", preset])[1].decode().strip()
         policies[preset] = text_policy.Policy.parse(pinned)
     cap = 1 << 20
     options = text_policy.Options(input_bytes=cap, output_bytes=4 * cap, storage_bytes=72 * cap + 65536)
@@ -993,6 +1016,7 @@ def controls(args):
     """Check that the build still finds each real defect sources.toml lists as a positive control."""
     with open(args.sources, "rb") as file:
         sources = tomllib.load(file)
+    binary = build(sources, args.allow_any_version)
     missing = 0
     for control in sources["control"]:
         clone = args.root / "clones" / f"{clone_name(control['url'])}.git"
@@ -1003,7 +1027,7 @@ def controls(args):
             # so a value deep in the file is checked as its own line.
             data, line = data.split(b"\n")[line - 1].strip(), 1
         check = [] if control["check"] == "review" else ["--policy", control["check"]]
-        proc = subprocess.run([args.text_inspect, *check, "--format", "json", "--findings", "100000",
+        proc = subprocess.run([binary, *check, "--format", "json", "--findings", "100000",
                                "--stdin-filename", control["path"], "-"], input=data, capture_output=True)
         doc = json.loads(proc.stdout)
         if "review" in doc:
@@ -1025,18 +1049,20 @@ def controls(args):
         raise SystemExit(f"{missing} positive controls not found")
 
 
+ANY_VERSION = "allow building a commit other than the one sources.toml pins under text_inspect"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="operation", required=True)
     p = sub.add_parser("run", help="clone and check every member of sources.toml")
     p.add_argument("--sources", required=True, type=Path)
     p.add_argument("--root", required=True, type=Path)
-    p.add_argument("--text-inspect", required=True)
     p.add_argument("--only", action="append", help="a clone name; repeat for several")
     p.add_argument("--scan-only", action="store_true", help="scan the pinned trees, without replays")
     p.add_argument("--replay-only", action="store_true", help="replay the commits, without scanning pinned trees")
     p.add_argument("--force", action="store_true", help="rerun even when finished results exist")
-    p.add_argument("--allow-any-version", action="store_true", help="allow a text-inspect commit other than the one pinned in sources.toml")
+    p.add_argument("--allow-any-version", action="store_true", help=ANY_VERSION)
     p = sub.add_parser("findings", help="group the refused places of a run for review")
     p.add_argument("--sources", required=True, type=Path)
     p.add_argument("--root", required=True, type=Path)
@@ -1051,21 +1077,18 @@ def main():
     p = sub.add_parser("values", help="admit the extracted values of the Unicode members")
     p.add_argument("--sources", required=True, type=Path)
     p.add_argument("--root", required=True, type=Path)
-    p.add_argument("--text-inspect", required=True)
-    p.add_argument("--lib", required=True, type=Path, help="libtext_policy_ffi.so of the same build")
-    p.add_argument("--binding", required=True, type=Path, help="text-policy-ffi/bindings/python")
     p.add_argument("--only", action="append")
+    p.add_argument("--allow-any-version", action="store_true", help=ANY_VERSION)
     p = sub.add_parser("controls", help="check that the real defects listed in sources.toml are found")
     p.add_argument("--sources", required=True, type=Path)
     p.add_argument("--root", required=True, type=Path)
-    p.add_argument("--text-inspect", required=True)
+    p.add_argument("--allow-any-version", action="store_true", help=ANY_VERSION)
     p = sub.add_parser("select")
     p.add_argument("--sources", required=True, type=Path)
     p.add_argument("--measured", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
     p = sub.add_parser("measure")
     p.add_argument("--clone", required=True, type=Path)
-    p.add_argument("--text-inspect", required=True)
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--commit", required=True)
     args = parser.parse_args()
