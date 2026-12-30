@@ -545,6 +545,9 @@ def annex_c(data):
                         yield code
 
 
+IVD_FIRST_SELECTOR = 0xE0100
+
+
 def pack_variation_selector(vs):
     if 0x180B <= vs <= 0x180F:
         return vs - 0x180B
@@ -582,34 +585,69 @@ def variation_tables(data, out):
         out.write(f"    {chunk},\n")
     out.write("];\n")
 
-    # IVD_Sequences (~29.6k entries) uses fixed blocks of 128 sorted packed values with
-    # unsigned LEB128 deltas inside each block.
-    ivd_packed = set()
+    # IVD_Sequences: about 40k sequences on 15k bases, which share a few selector sets. Each base
+    # is one byte, its gap from the previous base (1 to 7, or 0 when a ULEB128 gap follows) above
+    # its selector set's index, in blocks of 128 bases that start from IVD_BLOCK_FIRST.
+    ivd_by_base = {}
     for field, *_ in rows(data, "IVD_Sequences.txt"):
         parts = [int(cp, 16) for cp in field.split()]
         assert len(parts) == 2, ("IVD_Sequences.txt", field)
         base, vs = parts
         assert 0 <= base <= 0x10FFFF, ("IVD_Sequences.txt", field)
-        ivd_packed.add((base << 9) | pack_variation_selector(vs))
-    ivd_ordered = sorted(ivd_packed)
+        assert IVD_FIRST_SELECTOR <= vs < IVD_FIRST_SELECTOR + 32, ("IVD_Sequences.txt", field)
+        ivd_by_base[base] = ivd_by_base.get(base, 0) | 1 << (vs - IVD_FIRST_SELECTOR)
+    ivd_sets = sorted(set(ivd_by_base.values()))
+    assert len(ivd_sets) <= 32, len(ivd_sets)
+    set_index = {mask: i for i, mask in enumerate(ivd_sets)}
+    ivd_bases = sorted(ivd_by_base)
     block_size = 128
     ivd_first = []
     ivd_offsets = [0]
     ivd_stream = bytearray()
-    for start in range(0, len(ivd_ordered), block_size):
-        block = ivd_ordered[start:start + block_size]
+    for start in range(0, len(ivd_bases), block_size):
+        block = ivd_bases[start:start + block_size]
         ivd_first.append(block[0])
         prev = block[0]
-        for value in block[1:]:
-            delta = value - prev
-            assert delta > 0
-            _encode_uleb128(delta, ivd_stream)
-            prev = value
+        for base in block:
+            gap = base - prev
+            code = gap if 1 <= gap <= 7 else 0
+            ivd_stream.append(code << 5 | set_index[ivd_by_base[base]])
+            if gap and not code:
+                _encode_uleb128(gap, ivd_stream)
+            prev = base
         ivd_offsets.append(len(ivd_stream))
     assert len(ivd_stream) <= 0xFFFF, len(ivd_stream)
-    chunked_table(out, "IVD_BLOCK_FIRST", "u32", (f"0x{v:08X}" for v in ivd_first), 8, cfg='feature = "ivd"')
+    assert _decode_ivd(ivd_first, ivd_offsets, ivd_stream, ivd_sets) == ivd_by_base
+    chunked_table(out, "IVD_SELECTOR_SETS", "u32", (f"0x{v:08X}" for v in ivd_sets), 8, cfg='feature = "ivd"')
+    chunked_table(out, "IVD_BLOCK_FIRST", "u32", (f"0x{v:05X}" for v in ivd_first), 8, cfg='feature = "ivd"')
     chunked_table(out, "IVD_BLOCK_OFFSETS", "u16", (f"{v}" for v in ivd_offsets), 16, cfg='feature = "ivd"')
     _rust_bytes_hex(out, "IVD_STREAM", ivd_stream, 16, cfg='feature = "ivd"')
+
+
+def _decode_ivd(firsts, offsets, stream, sets):
+    """Read the IVD tables back as {base: selector mask}, the way the Rust lookup reads them."""
+    decoded = {}
+    for block, base in enumerate(firsts):
+        pos, end = offsets[block], offsets[block + 1]
+        head = True
+        while pos < end:
+            byte = stream[pos]
+            pos += 1
+            if not head:
+                gap = byte >> 5
+                if not gap:
+                    shift = 0
+                    while True:
+                        b = stream[pos]
+                        pos += 1
+                        gap |= (b & 0x7F) << shift
+                        shift += 7
+                        if not b & 0x80:
+                            break
+                base += gap
+            head = False
+            decoded[base] = sets[byte & 0x1F]
+    return decoded
 
 
 def emoji_tables(data, out):
@@ -685,7 +723,6 @@ def emoji_tables(data, out):
     classes = {}
     keys = []
     state = [None] * len(raw_nodes)
-    deltas = []
     for i in reversed(range(len(raw_nodes))):
         lo, hi, node_facts, continuation = raw_nodes[i]
         out_edges = raw_edges[lo:hi]
@@ -694,17 +731,13 @@ def emoji_tables(data, out):
         assert all(a[0] < b[0] for a, b in zip(out_edges, out_edges[1:]))
         assert 0 <= node_facts < 256 and 0 <= continuation < 256
         key = node_facts, continuation, tuple((cp, state[child]) for cp, child in out_edges)
-        relative = tuple(child - i for _, child in out_edges)
         if key not in classes:
             classes[key] = len(keys)
             keys.append(key)
-            deltas.append(relative)
         state[i] = classes[key]
-        assert relative == deltas[state[i]]
 
     num_states = len(keys)
     assert num_states <= 2048
-    assert len(raw_nodes) <= 0x10000
     assert state[0] == num_states - 1
     remap = [num_states - 1 - s for s in range(num_states)]
     state = [remap[s] for s in state]
@@ -712,26 +745,27 @@ def emoji_tables(data, out):
 
     records = []
     arcs = []
-    ranks = []
-    for (node_facts, continuation, out_edges), relative in zip(
-        reversed(keys), reversed(deltas), strict=True
-    ):
+    for node_facts, continuation, out_edges in reversed(keys):
         records.append((len(arcs), node_facts, continuation))
-        for (cp, old_target), delta in zip(out_edges, relative, strict=True):
+        for cp, old_target in out_edges:
             target = remap[old_target]
-            assert 0 <= cp < LIMIT and 0 <= target < num_states and 0 <= delta <= 0xFFFF
+            assert 0 <= cp < LIMIT and 0 <= target < num_states
             arcs.append((cp << 11) | target)
-            ranks.append(delta)
     assert len(arcs) <= 0xFFFF
     records.append((len(arcs), 0, 0))
 
+    # A cursor tells prefixes apart by a hash of the scalars it stepped on, prefix * multiplier +
+    # scalar in u32 arithmetic, which must differ for every prefix of every sequence: the first
+    # odd multiplier from the golden ratio up for which no two trie nodes collide.
     visited = set()
     valid_flags = []
     flag_bit = facts["VALID_FLAG_TAG"]
+    prefixes = []
 
     def verify(i, j, prefix):
         assert i == len(visited) and i not in visited and j == state[i]
         visited.add(i)
+        prefixes.append(prefix)
         lo, hi, node_facts, continuation = raw_nodes[i]
         offset, f, c = records[j]
         end = records[j + 1][0]
@@ -741,14 +775,27 @@ def emoji_tables(data, out):
             valid_flags.append("".join(chr(cp - 0xE0000) for cp in prefix[1:-1]))
         for k in range(offset, end):
             packed = arcs[k]
-            delta = ranks[k]
             cp, target = packed >> 11, packed & 2047
-            assert (cp, i + delta) == raw_edges[lo + k - offset]
-            verify(i + delta, target, prefix + (cp,))
+            edge_cp, child = raw_edges[lo + k - offset]
+            assert cp == edge_cp
+            verify(child, target, prefix + (cp,))
 
     verify(0, 0, ())
     assert len(visited) == len(raw_nodes)
     assert sorted(valid_flags) == flags
+
+    multiplier = 0x9E3779B1
+    while True:
+        hashes = set()
+        for prefix in prefixes:
+            h = 0
+            for cp in prefix:
+                h = (h * multiplier + cp) & 0xFFFFFFFF
+            hashes.add(h)
+        if len(hashes) == len(prefixes):
+            break
+        multiplier += 2
+    out.write(f'\n#[cfg(feature = "emoji")]\npub(super) const EMOJI_PREFIX_MULTIPLIER: u32 = 0x{multiplier:08X};\n')
 
     chunked_table(
         out,
@@ -764,14 +811,6 @@ def emoji_tables(data, out):
         "u32",
         (f"0x{arc:08X}" for arc in arcs),
         8,
-        cfg='feature = "emoji"',
-    )
-    chunked_table(
-        out,
-        "EMOJI_RANKS",
-        "u16",
-        (f"{delta}" for delta in ranks),
-        16,
         cfg='feature = "emoji"',
     )
     table(

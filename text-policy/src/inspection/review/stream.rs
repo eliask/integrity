@@ -1968,7 +1968,11 @@ impl StreamTally {
         if !self.narrow_kept.is_empty() {
             if self.narrow_kept_unsorted {
                 self.compact_narrow_kept();
-                self.narrow_kept.sort_unstable_by_key(|&(s, e, _)| (s, e));
+                // Entries with equal spans differ only in their slot, and each slot is patched
+                // on its own, so the order of ties changes nothing.
+                bounded_unicode::sort::sort_unstable_by_key(&mut self.narrow_kept, |&(s, e, _)| {
+                    (s, e)
+                });
                 self.narrow_kept_unsorted = false;
             }
             let min_s = w_start.saturating_sub(self.max_narrow_span_kept);
