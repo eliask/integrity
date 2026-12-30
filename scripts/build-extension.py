@@ -5,8 +5,9 @@ Usage:
 
 Writes target/extension/ (load its manifest.json from about:debugging), the same
 files zipped as target/extension.zip, and target/extension.SHA256SUMS, one line per
-packaged file. The package holds the extension sources, the text-policy JS binding and
-the text-policy WebAssembly module with only the extension's pinned Unicode edition.
+packaged file. The package holds the extension sources, the text-policy JS binding, the
+text-policy WebAssembly module with only the extension's pinned Unicode edition, and the license
+notices its code and Unicode data need.
 
 The module is built with WebAssembly SIMD (+simd128) and has no baseline twin: the manifest's
 minimum Firefox version (128) is far past the 89 that added SIMD, so a fallback could never run.
@@ -49,6 +50,12 @@ EDITION_FEATURES = "edition-u18,experimental"
 
 # Files copied from browser-extension/ into the package, relative to that directory.
 PACKAGED = ("manifest.json", "icons", "src")
+# The notices the engine's code and Unicode data need, at the package root as in the library packages.
+NOTICES = {
+    "LICENSE": ROOT / "LICENSE",
+    "LICENSES.md": ROOT / "bounded-unicode/src/normalization/LICENSES.md",
+    "UNICODE-LICENSE.txt": UCD_DIR / "UNICODE-LICENSE.txt",
+}
 FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 
 
@@ -123,6 +130,7 @@ def assemble() -> dict[str, bytes]:
     files["engine/text_policy_ffi.wasm"] = strip_custom_sections(WASM.read_bytes())
     files["engine/scalar-names.mjs"] = NAMES_DECODER.read_bytes()
     files[f"engine/scalar-names-{EDITION_ID}.bin"] = generate_names_asset()
+    files.update({name: path.read_bytes() for name, path in NOTICES.items()})
     return files
 
 

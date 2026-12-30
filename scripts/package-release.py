@@ -137,6 +137,8 @@ DOCS = ["text-policy/README.md", "text-policy/docs", "text-policy/spec", "text-p
 VECTORS = "text-policy/spec/vectors/"
 MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 SUMMARY = "Admit text under a pinned text policy, with the bundled text-policy library."
+# The crates' keywords, which the Python and JavaScript packages share.
+KEYWORDS = tomllib.loads((ROOT / "text-policy/Cargo.toml").read_text(encoding="utf-8"))["package"]["keywords"]
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
 # The crates for crates.io, in publication order: text-policy depends on bounded-unicode. Each may
 # hold only these files; anything else, such as tests, tools or evidence, is a packaging defect.
@@ -430,6 +432,7 @@ def package_python(shared: Path, tag: str, commit: str, python: Path) -> Path:
             "License-Expression: MIT AND Unicode-3.0",
             *[f"License-File: {name}" for name in LICENSES],
             "Requires-Python: >=3.11",
+            f"Keywords: {','.join(KEYWORDS)}",
             f"Project-URL: Source, {SOURCE_URL}",
             "Description-Content-Type: text/markdown",
             "",
@@ -490,7 +493,10 @@ def package_js(wasm: Path, simd_wasm: Path, admit_wasm: Path, admit_simd_wasm: P
             *LICENSES,
         ],
         "license": "MIT AND Unicode-3.0",
+        "keywords": KEYWORDS,
         "repository": {"type": "git", "url": f"git+{SOURCE_URL}.git", "directory": "text-policy-ffi"},
+        # The FFI guide's minimum for the JavaScript binding.
+        "engines": {"node": ">=18"},
         "sideEffects": False,
     }
     files = {
