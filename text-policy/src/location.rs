@@ -1611,7 +1611,7 @@ fn merge_sorted_intervals(intervals: &mut Vec<Interval>) {
         return;
     }
     if !intervals.is_sorted_by_key(|r| (r.start, r.end)) {
-        intervals.sort_unstable_by_key(|r| (r.start, r.end));
+        bounded_unicode::sort::sort_unstable_by_key(intervals, |r| (r.start, r.end));
     }
     let mut write = 0usize;
     for read in 1..intervals.len() {

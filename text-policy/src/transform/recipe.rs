@@ -51,7 +51,7 @@ impl Selector {
     /// than [`MAX_SCALARS`].
     pub fn scalars(scalars: impl IntoIterator<Item = char>) -> Option<Self> {
         let mut list: Vec<char> = scalars.into_iter().take(MAX_SCALARS + 1).collect();
-        list.sort_unstable();
+        bounded_unicode::sort::sort_unstable(&mut list);
         list.dedup();
         (!list.is_empty() && list.len() <= MAX_SCALARS).then_some(Self::Scalars(list))
     }

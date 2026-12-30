@@ -1,7 +1,7 @@
 //! Chunk-invariant strict streaming decoder for UTF-8, UTF-16LE, and UTF-16BE inputs.
 
 use std::fmt;
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 
 use crate::admission::ORIGINAL_SOURCE;
 use crate::ingress::classify_utf8_error_at;
@@ -103,6 +103,29 @@ pub(crate) enum DecodeError<E> {
 impl<E> From<StreamEncodingFailure> for DecodeError<E> {
     fn from(err: StreamEncodingFailure) -> Self {
         Self::Encoding(err)
+    }
+}
+
+/// A chunk sink without its error type, so the decoding loops compile once rather than once per
+/// caller. `Break` stops decoding; the typed wrapper keeps the sink's error.
+type Sink<'a> = dyn FnMut(&str, u64) -> ControlFlow<()> + 'a;
+
+/// Run `decode` with `emit` behind a [`Sink`], returning `emit`'s error if it stopped decoding.
+fn with_sink<T, E>(
+    mut emit: impl FnMut(&str, u64) -> Result<(), E>,
+    decode: impl FnOnce(&mut Sink<'_>) -> Result<T, StreamEncodingFailure>,
+) -> Result<T, DecodeError<E>> {
+    let mut stopped = None;
+    let result = decode(&mut |chunk, sig_len| match emit(chunk, sig_len) {
+        Ok(()) => ControlFlow::Continue(()),
+        Err(err) => {
+            stopped = Some(err);
+            ControlFlow::Break(())
+        }
+    });
+    match stopped {
+        Some(err) => Err(DecodeError::Sink(err)),
+        None => result.map_err(DecodeError::Encoding),
     }
 }
 
@@ -286,9 +309,17 @@ impl StreamDecoder {
 
     pub(crate) fn try_feed_with_sig<E>(
         &mut self,
-        mut bytes: &[u8],
-        mut emit: impl FnMut(&str, u64) -> Result<(), E>,
+        bytes: &[u8],
+        emit: impl FnMut(&str, u64) -> Result<(), E>,
     ) -> Result<(), DecodeError<E>> {
+        with_sink(emit, |sink| self.feed_sink(bytes, sink))
+    }
+
+    fn feed_sink(
+        &mut self,
+        mut bytes: &[u8],
+        emit: &mut Sink<'_>,
+    ) -> Result<(), StreamEncodingFailure> {
         if bytes.is_empty() {
             return Ok(());
         }
@@ -309,8 +340,10 @@ impl StreamDecoder {
                         // Full BOM + "#!" prefix matched: keep the BOM as text.
                         self.bom = BomState::Done;
                         resolved = true;
-                        if let Some(buffered) = buf.get(..usize::from(len)) {
-                            self.decode_body(buffered, &mut emit)?;
+                        if let Some(buffered) = buf.get(..usize::from(len))
+                            && self.decode_body(buffered, emit)?.is_break()
+                        {
+                            return Ok(());
                         }
                         break;
                     }
@@ -328,8 +361,9 @@ impl StreamDecoder {
                     };
                     if let Some(buffered) = buf.get(body_start..buffered_len)
                         && !buffered.is_empty()
+                        && self.decode_body(buffered, emit)?.is_break()
                     {
-                        self.decode_body(buffered, &mut emit)?;
+                        return Ok(());
                     }
                     break;
                 }
@@ -340,7 +374,8 @@ impl StreamDecoder {
             }
         }
         if !bytes.is_empty() {
-            self.decode_body(bytes, &mut emit)?;
+            // A stopped sink ends decoding here as well; `with_sink` returns its error.
+            let _ = self.decode_body(bytes, emit)?;
         }
         Ok(())
     }
@@ -377,8 +412,15 @@ impl StreamDecoder {
 
     pub(crate) fn try_finish_ref_with_sig<E>(
         &mut self,
-        mut emit: impl FnMut(&str, u64) -> Result<(), E>,
+        emit: impl FnMut(&str, u64) -> Result<(), E>,
     ) -> Result<Option<Range<u64>>, DecodeError<E>> {
+        with_sink(emit, |sink| self.finish_sink(sink))
+    }
+
+    fn finish_sink(
+        &mut self,
+        emit: &mut Sink<'_>,
+    ) -> Result<Option<Range<u64>>, StreamEncodingFailure> {
         if let BomState::Pending { buf, len } = self.bom {
             self.bom = BomState::Done;
             let (_, sig_len) = self.encoding.bom_prefix();
@@ -392,37 +434,38 @@ impl StreamDecoder {
             };
             if let Some(buffered) = buf.get(body_start..buffered_len)
                 && !buffered.is_empty()
+                && self.decode_body(buffered, emit)?.is_break()
             {
-                self.decode_body(buffered, &mut emit)?;
+                return Ok(None);
             }
         }
         match self.encoding {
             StreamEncoding::Utf8 => {
                 if self.carry_len > 0 {
                     let end = self.input_offset.saturating_add(u64::from(self.carry_len));
-                    return Err(DecodeError::Encoding(StreamEncodingFailure::new(
+                    return Err(StreamEncodingFailure::new(
                         self.input_offset,
                         end,
                         EncodingErrorKind::InvalidUtf8,
-                    )));
+                    ));
                 }
             }
             StreamEncoding::Utf16Le | StreamEncoding::Utf16Be => {
                 // Report an unpaired high surrogate before a trailing odd byte, matching whole-text
                 // decode order (e.g. FE FF D8 00 DC -> UnpairedHighSurrogate at [2, 4)).
                 if let Some((_, hi_off)) = self.pending_high {
-                    return Err(DecodeError::Encoding(StreamEncodingFailure::new(
+                    return Err(StreamEncodingFailure::new(
                         hi_off,
                         hi_off.saturating_add(2),
                         EncodingErrorKind::UnpairedHighSurrogate,
-                    )));
+                    ));
                 }
                 if self.odd_byte.is_some() {
-                    return Err(DecodeError::Encoding(StreamEncodingFailure::new(
+                    return Err(StreamEncodingFailure::new(
                         self.input_offset,
                         self.input_offset.saturating_add(1),
                         EncodingErrorKind::OddUtf16ByteLength,
-                    )));
+                    ));
                 }
             }
         }
@@ -511,11 +554,12 @@ impl StreamDecoder {
         }
     }
 
-    fn decode_body<E>(
+    /// Decode `bytes` into `emit`, returning `Break` if `emit` stopped decoding.
+    fn decode_body(
         &mut self,
         bytes: &[u8],
-        emit: &mut impl FnMut(&str, u64) -> Result<(), E>,
-    ) -> Result<(), DecodeError<E>> {
+        emit: &mut Sink<'_>,
+    ) -> Result<ControlFlow<()>, StreamEncodingFailure> {
         match self.encoding {
             StreamEncoding::Utf8 => self.decode_utf8(bytes, emit),
             StreamEncoding::Utf16Le => self.decode_utf16(bytes, false, emit),
@@ -523,24 +567,24 @@ impl StreamDecoder {
         }
     }
 
-    fn decode_utf8<E>(
+    fn decode_utf8(
         &mut self,
         mut bytes: &[u8],
-        emit: &mut impl FnMut(&str, u64) -> Result<(), E>,
-    ) -> Result<(), DecodeError<E>> {
+        emit: &mut Sink<'_>,
+    ) -> Result<ControlFlow<()>, StreamEncodingFailure> {
         let sig_len = self.consumed_signature.map_or(0, u64::from);
         if self.carry_len > 0 {
             let expected = self.carry.first().copied().map_or(0, utf8_expected_len);
             if expected == 0 {
-                return Err(DecodeError::Encoding(StreamEncodingFailure::new(
+                return Err(StreamEncodingFailure::new(
                     self.input_offset,
                     self.input_offset.saturating_add(1),
                     EncodingErrorKind::InvalidUtf8,
-                )));
+                ));
             }
             while usize::from(self.carry_len) < expected {
                 let Some(&b) = bytes.first() else {
-                    return Ok(());
+                    return Ok(ControlFlow::Continue(()));
                 };
                 let idx = usize::from(self.carry_len);
                 if let Some(slot) = self.carry.get_mut(idx) {
@@ -551,11 +595,11 @@ impl StreamDecoder {
                     && !is_valid_utf8_prefix(prefix)
                 {
                     let (start, end) = classify_utf8_error_at(prefix, 0);
-                    return Err(DecodeError::Encoding(StreamEncodingFailure::new(
+                    return Err(StreamEncodingFailure::new(
                         self.input_offset.saturating_add(start as u64),
                         self.input_offset.saturating_add(end as u64),
                         EncodingErrorKind::InvalidUtf8,
-                    )));
+                    ));
                 }
                 self.carry_len += 1;
                 bytes = bytes.get(1..).unwrap_or(&[]);
@@ -564,19 +608,21 @@ impl StreamDecoder {
             crate::scan_meter::examined!(seq.len());
             let s = std::str::from_utf8(seq).map_err(|_| {
                 let (start, end) = classify_utf8_error_at(seq, 0);
-                DecodeError::Encoding(StreamEncodingFailure::new(
+                StreamEncodingFailure::new(
                     self.input_offset.saturating_add(start as u64),
                     self.input_offset.saturating_add(end as u64),
                     EncodingErrorKind::InvalidUtf8,
-                ))
+                )
             })?;
-            emit(s, sig_len).map_err(DecodeError::Sink)?;
+            if emit(s, sig_len).is_break() {
+                return Ok(ControlFlow::Break(()));
+            }
             self.input_offset = self.input_offset.saturating_add(expected as u64);
             self.carry_len = 0;
         }
 
         if bytes.is_empty() {
-            return Ok(());
+            return Ok(ControlFlow::Continue(()));
         }
 
         let split = utf8_trailing_split(bytes);
@@ -585,16 +631,18 @@ impl StreamDecoder {
         if !head.is_empty() {
             match std::str::from_utf8(head) {
                 Ok(text) => {
-                    emit(text, sig_len).map_err(DecodeError::Sink)?;
+                    if emit(text, sig_len).is_break() {
+                        return Ok(ControlFlow::Break(()));
+                    }
                     self.input_offset = self.input_offset.saturating_add(split as u64);
                 }
                 Err(err) => {
                     let (start, end) = classify_utf8_error_at(bytes, err.valid_up_to());
-                    return Err(DecodeError::Encoding(StreamEncodingFailure::new(
+                    return Err(StreamEncodingFailure::new(
                         self.input_offset.saturating_add(start as u64),
                         self.input_offset.saturating_add(end as u64),
                         EncodingErrorKind::InvalidUtf8,
-                    )));
+                    ));
                 }
             }
         }
@@ -603,45 +651,45 @@ impl StreamDecoder {
         if !tail.is_empty() {
             if !is_valid_utf8_prefix(tail) {
                 let (start, end) = classify_utf8_error_at(tail, 0);
-                return Err(DecodeError::Encoding(StreamEncodingFailure::new(
+                return Err(StreamEncodingFailure::new(
                     self.input_offset.saturating_add(start as u64),
                     self.input_offset.saturating_add(end as u64),
                     EncodingErrorKind::InvalidUtf8,
-                )));
+                ));
             }
             for (dst, &src) in self.carry.iter_mut().zip(tail.iter()) {
                 *dst = src;
             }
             self.carry_len = u8::try_from(tail.len()).unwrap_or(0);
         }
-        Ok(())
+        Ok(ControlFlow::Continue(()))
     }
 
-    fn decode_utf16<E>(
+    fn decode_utf16(
         &mut self,
         mut bytes: &[u8],
         big_endian: bool,
-        emit: &mut impl FnMut(&str, u64) -> Result<(), E>,
-    ) -> Result<(), DecodeError<E>> {
+        emit: &mut Sink<'_>,
+    ) -> Result<ControlFlow<()>, StreamEncodingFailure> {
         let sig_len = self.consumed_signature.map_or(0, u64::from);
         let mut batch = [0u8; UTF16_BATCH_BYTES];
         let mut batch_len = 0usize;
-        fn flush<E, F: FnMut(&str, u64) -> Result<(), E>>(
+        fn flush(
             batch: &[u8; UTF16_BATCH_BYTES],
             batch_len: &mut usize,
             sig_len: u64,
-            emit: &mut F,
-        ) -> Result<(), DecodeError<E>> {
+            emit: &mut Sink<'_>,
+        ) -> ControlFlow<()> {
             if *batch_len > 0 {
                 if let Some(s) = batch
                     .get(..*batch_len)
                     .and_then(|slice| std::str::from_utf8(slice).ok())
                 {
-                    emit(s, sig_len).map_err(DecodeError::Sink)?;
+                    emit(s, sig_len)?;
                 }
                 *batch_len = 0;
             }
-            Ok(())
+            ControlFlow::Continue(())
         }
 
         while !bytes.is_empty() {
@@ -677,48 +725,58 @@ impl StreamDecoder {
 
             let ch = if let Some((hi, hi_off)) = self.pending_high.take() {
                 if !(0xDC00..=0xDFFF).contains(&unit) {
-                    flush(&batch, &mut batch_len, sig_len, emit)?;
-                    return Err(DecodeError::Encoding(StreamEncodingFailure::new(
+                    if flush(&batch, &mut batch_len, sig_len, emit).is_break() {
+                        return Ok(ControlFlow::Break(()));
+                    }
+                    return Err(StreamEncodingFailure::new(
                         hi_off,
                         hi_off.saturating_add(2),
                         EncodingErrorKind::UnpairedHighSurrogate,
-                    )));
+                    ));
                 }
                 let hi_bits = u32::from(hi - 0xD800);
                 let lo_bits = u32::from(unit - 0xDC00);
                 let Some(ch) = char::from_u32(0x10000 + ((hi_bits << 10) | lo_bits)) else {
-                    flush(&batch, &mut batch_len, sig_len, emit)?;
-                    return Err(DecodeError::Encoding(StreamEncodingFailure::new(
+                    if flush(&batch, &mut batch_len, sig_len, emit).is_break() {
+                        return Ok(ControlFlow::Break(()));
+                    }
+                    return Err(StreamEncodingFailure::new(
                         hi_off,
                         hi_off.saturating_add(2),
                         EncodingErrorKind::UnpairedHighSurrogate,
-                    )));
+                    ));
                 };
                 ch
             } else if (0xD800..=0xDBFF).contains(&unit) {
                 self.pending_high = Some((unit, unit_off));
                 continue;
             } else if (0xDC00..=0xDFFF).contains(&unit) {
-                flush(&batch, &mut batch_len, sig_len, emit)?;
-                return Err(DecodeError::Encoding(StreamEncodingFailure::new(
+                if flush(&batch, &mut batch_len, sig_len, emit).is_break() {
+                    return Ok(ControlFlow::Break(()));
+                }
+                return Err(StreamEncodingFailure::new(
                     unit_off,
                     unit_off.saturating_add(2),
                     EncodingErrorKind::UnpairedLowSurrogate,
-                )));
+                ));
             } else {
                 let Some(ch) = char::from_u32(u32::from(unit)) else {
-                    flush(&batch, &mut batch_len, sig_len, emit)?;
-                    return Err(DecodeError::Encoding(StreamEncodingFailure::new(
+                    if flush(&batch, &mut batch_len, sig_len, emit).is_break() {
+                        return Ok(ControlFlow::Break(()));
+                    }
+                    return Err(StreamEncodingFailure::new(
                         unit_off,
                         unit_off.saturating_add(2),
                         EncodingErrorKind::UnpairedHighSurrogate,
-                    )));
+                    ));
                 };
                 ch
             };
 
-            if batch_len + 4 > UTF16_BATCH_BYTES {
-                flush(&batch, &mut batch_len, sig_len, emit)?;
+            if batch_len + 4 > UTF16_BATCH_BYTES
+                && flush(&batch, &mut batch_len, sig_len, emit).is_break()
+            {
+                return Ok(ControlFlow::Break(()));
             }
             if let Some(dst) = batch.get_mut(batch_len..) {
                 let encoded = ch.encode_utf8(dst);
@@ -726,8 +784,7 @@ impl StreamDecoder {
             }
         }
 
-        flush(&batch, &mut batch_len, sig_len, emit)?;
-        Ok(())
+        Ok(flush(&batch, &mut batch_len, sig_len, emit))
     }
 }
 

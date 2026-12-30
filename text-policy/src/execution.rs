@@ -511,9 +511,9 @@ fn merge_attributed_spans(
     approximate: bool,
     mut storage: Option<&mut StorageAccount>,
 ) -> Result<ChainState, Exhaustion> {
-    spans
-        .inner
-        .sort_unstable_by_key(|s| (s.source(), s.start(), s.end()));
+    bounded_unicode::sort::sort_unstable_by_key(&mut spans.inner, |s| {
+        (s.source(), s.start(), s.end())
+    });
     let mut merged = TrackedVec::<Span>::new();
     for span in spans.as_slice().iter().copied() {
         if let Some(last) = merged.as_slice().last().copied()

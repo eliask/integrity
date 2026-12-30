@@ -969,7 +969,7 @@ impl Run<'_> {
         let mut kept = kept.into_vec();
         // Occurrences with equal keys are equal, so the unstable sort, which allocates nothing,
         // gives the one order.
-        kept.sort_unstable_by_key(|kept| {
+        bounded_unicode::sort::sort_unstable_by_key(&mut kept, |kept| {
             (
                 kept.feature,
                 kept.occurrence.location.start(),
@@ -1348,10 +1348,11 @@ pub(crate) fn count_scripts(
         table = Some(Detail::new(items, total));
     }
     // Values are distinct, so this order is total.
-    counts.sort_unstable_by(|a, b| {
+    bounded_unicode::sort::sort_unstable_by(&mut counts, |a, b| {
         b.scalars
             .cmp(&a.scalars)
             .then_with(|| a.scripts.cmp(&b.scripts))
+            .is_lt()
     });
     Ok((counts, table))
 }

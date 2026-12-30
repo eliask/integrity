@@ -105,7 +105,7 @@ impl ScalarSet {
         if list.is_empty() {
             return Ok(Self::empty());
         }
-        list.sort_unstable_by_key(|s| (s.start as u32, s.end as u32));
+        bounded_unicode::sort::sort_unstable_by_key(&mut list, |s| (s.start as u32, s.end as u32));
         let mut coalesced: Vec<ScalarSpan> = Vec::new();
         for span in list {
             if let Some(last) = coalesced.last_mut() {
