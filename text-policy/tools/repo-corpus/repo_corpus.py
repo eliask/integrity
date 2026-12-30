@@ -9,17 +9,17 @@ root outside the repository. Run from anywhere:
     uv run --offline --no-project python -I text-policy/tools/repo-corpus/repo_corpus.py \\
         run --sources sources.toml --root ROOT [--only NAME]... [--scan-only | --replay-only] [--force] [--allow-any-version]
     ... values   --sources sources.toml --root ROOT [--allow-any-version]
-    ... controls --sources sources.toml --root ROOT [--allow-any-version]
+    ... controls --sources sources.toml --root ROOT
     ... tables   --sources sources.toml --root ROOT --page PAGE
     ... accommodate --sources sources.toml --root ROOT --only NAME --policy-file FILE
     ... findings --sources sources.toml --root ROOT --out FILE
     ... measure  --clone CLONE --commit REV --out PREFIX
     ... select   --sources sources.toml --measured DIR --out FILE
 
-run, values, controls and measure first build text-inspect and the C library from the checkout
-this script is in, and run, values and controls refuse a build of any commit other than the
-one sources.toml pins under text_inspect unless --allow-any-version is passed: a prebuilt
-binary that is stale gives stale verdicts silently.
+run, values, accommodate, controls and measure first build text-inspect and the C library from
+the checkout this script is in, since a prebuilt binary that is stale gives stale verdicts
+silently; run, values and accommodate refuse a build of any commit other than the one
+sources.toml pins under text_inspect unless --allow-any-version is passed.
 
 run clones every member of sources.toml under ROOT/clones, scans its pinned tree whole with
 source, prose and the default review (passing --skip-binary), and replays its commits as
@@ -1197,10 +1197,11 @@ def values(args):
 
 
 def controls(args):
-    """Check that the build still finds each real defect sources.toml lists as a positive control."""
+    """Check that this checkout's build still finds each real defect sources.toml lists as a
+    positive control. It checks the build, not a measurement, so it takes any commit."""
     with open(args.sources, "rb") as file:
         sources = tomllib.load(file)
-    binary = build(sources, args.allow_any_version)
+    binary = build()
     missing = 0
     for control in sources["control"]:
         clone = args.root / "clones" / f"{clone_name(control['url'])}.git"
@@ -1220,7 +1221,9 @@ def controls(args):
                       for item in doc["review"]["locations"]["items"]]
         else:
             # Each violation's span gives the scalars it covers, a word for a mixed-script word.
-            places = [(v.get("line"), [ord(ch) for ch in data[slice(*v["location"]["span"])]
+            # A streamed check gives each violation its byte span, from which the line follows.
+            places = [(v.get("line") or data[:v["location"]["span"][0]].count(b"\n") + 1,
+                       [ord(ch) for ch in data[slice(*v["location"]["span"])]
                                        .decode("utf-8", "replace")])
                       for v in doc.get("refusal", {}).get("violations", {}).get("items", [])
                       if v.get("location", {}).get("span")]
@@ -1266,7 +1269,6 @@ def main():
     p = sub.add_parser("controls", help="check that the real defects listed in sources.toml are found")
     p.add_argument("--sources", required=True, type=Path)
     p.add_argument("--root", required=True, type=Path)
-    p.add_argument("--allow-any-version", action="store_true", help=ANY_VERSION)
     p = sub.add_parser("accommodate", help="replay a member's refused commits under a .text-policy "
                        "and plant a defect under each of its path lines")
     p.add_argument("--sources", required=True, type=Path)

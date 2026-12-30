@@ -98,7 +98,7 @@ paths = ["**/l10n/**", "**/i18n/**", "**/loc/**", "**/po/**", "**/xlf/**", "**/*
 [[class]]
 id = "byte-order-mark"
 kind = "a"
-what = "Byte order mark inside a file"
+what = "Misplaced byte order mark"
 rules = ["invisibles"]
 chars = ["U+FEFF"]
 
