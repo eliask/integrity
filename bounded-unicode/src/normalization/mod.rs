@@ -488,8 +488,8 @@ where
                 scratch
                     .decomposed
                     .get_mut(start..end)
-                    .ok_or(NormalizationError::Invariant)?
-                    .sort_unstable();
+                    .map(crate::sort::sort_unstable)
+                    .ok_or(NormalizationError::Invariant)?;
             }
             start = end + 1;
         }

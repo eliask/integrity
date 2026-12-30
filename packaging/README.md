@@ -73,11 +73,13 @@ Two more packages hold what the [FFI guide](../text-policy-ffi/README.md) promis
 - **C, one per Linux CPU:** `text-policy-c-VERSION-TARGET.tar.gz` for `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`, with a `.sha256` beside it. It holds the header, the manylinux wheel's glibc 2.17 library under its SONAME `libtext_policy_ffi.so.1` with the link the linker takes, `example.c`, the guide and the licenses, and no static library. Each Linux job builds it with `python3 -I scripts/package-release.py c TARGET LIBRARY dist`, which also checks that the library needs only glibc 2.17 and runs the C contract checks against it under the sanitizers.
 - **JavaScript, once:** `text-policy-VERSION.tgz`, the default module (`text-policy`) and the admission-only entry point (`text-policy/admit`), with their type declarations and four WebAssembly modules: each entry point's module twice, as a baseline build and as a build with WebAssembly SIMD, of which the loader fetches the one the engine supports. The `js` job builds it with `python3 -I scripts/package-release.py js WASM SIMD_WASM ADMIT_WASM ADMIT_SIMD_WASM dist`.
 
+The `crates` job makes the Rust crates `bounded-unicode-VERSION.crate` and `text-policy-VERSION.crate` with `cargo package`, which builds each from its packaged files alone, and attests them. The same Cargo makes the same bytes on any machine, so the crates crates.io serves can be compared with the attested ones; package-release.py also installs them offline, as above.
+
 Each job, and the Windows job in CI, also runs [check-layout.py](check-layout.py) on its own target: `text_policy.h` must compile as C11 and C++17 with warnings as errors, and its structs must have the offsets and sizes [layout.txt](../text-policy-ffi/abi/layout.txt) records, so a C caller sees the same layout on every platform. The Intel macOS probe runs under Rosetta 2.
 
-### Publishing to PyPI and npm (written, not enabled)
+### Publishing to PyPI, npm and crates.io (written, not enabled)
 
-Both registries accept uploads from this workflow through Trusted Publishing: the registry trusts a short-lived OpenID Connect token that GitHub issues to the named workflow, so no long-lived token is stored anywhere. To enable it, set up the trusted publishers below, then add these jobs to `release.yml`. They take the files from the published release and check each file's attestation before uploading it, so a file swapped on the release page is never published.
+The three registries accept uploads from this workflow through Trusted Publishing: the registry trusts a short-lived OpenID Connect token that GitHub issues to the named workflow, so no long-lived token is stored anywhere. To enable it, set up the trusted publishers below, then add these jobs to `release.yml`. They take the files from the published release and check each file's attestation before uploading it, so a file swapped on the release page is never published.
 
 - **PyPI:** add a pending trusted publisher for each of the projects `text-inspect` and `text-policy` (owner `eliask`, repository `integrity`, workflow `release.yml`, environment `pypi`). PyPI creates each project on its first upload. The upload action also makes PyPI's own attestations.
 - **npm:** add a trusted publisher (repository `eliask/integrity`, workflow `release.yml`, environment `npm`) to each of the seven packages: `text-inspect`, its five platform packages and `text-policy`. npm's documentation doesn't say whether a new package can get a trusted publisher before its first publish; check that when setting up. npm records provenance only for public source repositories. Trusted Publishing needs npm 11.5.1 or newer.
@@ -127,6 +129,36 @@ Both registries accept uploads from this workflow through Trusted Publishing: th
 
 The platform packages and `text-policy` go first, so the launcher never names a version that is not there yet.
 
+- **crates.io:** crates.io's Trusted Publishing works the same way, but at its launch a trusted publisher could be added only to a crate that already exists; check that when setting up. If it still holds, publish the first version from the tagged commit with an API token (`cargo publish --locked -p bounded-unicode -p text-policy`), then add a trusted publisher (repository `eliask/integrity`, workflow `release.yml`, environment `crates-io`) to both crates and revoke the token. crates.io keeps no build attestation, and `cargo publish` packs the crates again rather than uploading a file, so the job first requires its own packing to match the attested `.crate` files byte for byte. Pin `rust-lang/crates-io-auth-action` to the commit of its release when enabling it, as the other actions are.
+
+```yaml
+  crates-io:
+    needs: publish
+    runs-on: ubuntu-24.04
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - name: Compare the crates with the attested ones, then publish them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          gh release download "$TAG" --pattern '*.crate' --dir attested
+          for file in attested/*.crate; do gh attestation verify "$file" --repo "$GH_REPO"; done
+          cargo "+$RUST_VERSION" package --locked -p bounded-unicode -p text-policy
+          for file in attested/*.crate; do cmp "$file" "target/package/$(basename "$file")"; done
+          cargo "+$RUST_VERSION" publish --locked -p bounded-unicode -p text-policy
+```
+
 ## Build and test locally
 
 ```sh
@@ -138,4 +170,5 @@ uv run --offline --no-project python -I packaging/test.py target/debug/text-insp
 ## Still to decide
 
 - The npm scope of the platform packages: `NPM_SCOPE` in [build.py](build.py) is the placeholder `@placeholder`.
-- The registry names `text-inspect` on PyPI and npm and `text-policy` on PyPI and npm, and the accounts that own them.
+- The registry names `text-inspect` on PyPI and npm, `text-policy` on PyPI, npm and crates.io and `bounded-unicode` on crates.io, and the accounts that own them.
+- Whether `text-policy` on PyPI gets a source distribution. It has none: building one would compile the Rust library at install time, which the wheels exist to avoid, so a platform without a wheel cannot install it from PyPI.
