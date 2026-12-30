@@ -23,6 +23,8 @@ Packages, each directory with a SHA256SUMS of its files:
   this machine only (linux_MACHINE), which uv installs for the proof and PyPI refuses;
 - js/: the JavaScript package, with its type declarations, as a directory and as the .tgz npm
   installs;
+- crates/: bounded-unicode and text-policy as `cargo package` makes them for crates.io, each
+  holding only the files its Cargo.toml `include` names, which CRATE_FILES checks;
 - rust-docs/: the text-policy API documentation as HTML, without source pages;
 - docs/: the guides, the specification with its vectors and the C header, at their repository
   paths. The vector generator and checker beside the vectors are maintainer tools and stay out.
@@ -45,7 +47,11 @@ that the package is a local build with that higher minimum.
 
 Each proof installs the package in a fresh directory, with no network, runs the FFI guide's
 example for that language (text-policy-ffi/README.md) against it and requires the output the
-guide shows; the JavaScript proof also parses a policy string the Python package wrote. The C proof
+guide shows; the JavaScript proof also parses a policy string the Python package wrote. The Rust
+proof points a fresh Cargo home's crates.io at the packaged crates alone, builds the text-policy
+README's example as a project depending on `text-policy = "VERSION"`, installs `text-inspect` with
+`cargo install text-policy`, and requires its version line to name the commit, its help to run and
+each preset to refuse a direction override. The C proof
 also requires that the shared library and the programs linked with each library need only the C
 runtime the guide names, and runs text-policy-ffi/tests/check_c.py against the packaged library:
 the contract, eager binding against later compatible stand-ins, and the guide's example under the
@@ -132,6 +138,21 @@ VECTORS = "text-policy/spec/vectors/"
 MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
 SUMMARY = "Admit text under a pinned text policy, with the bundled text-policy library."
 ZIP_TIME = (1980, 1, 1, 0, 0, 0)
+# The crates for crates.io, in publication order: text-policy depends on bounded-unicode. Each may
+# hold only these files; anything else, such as tests, tools or evidence, is a packaging defect.
+CRATES = ["bounded-unicode", "text-policy"]
+CRATE_FILES = {
+    "bounded-unicode": re.compile(
+        r"\.cargo_vcs_info\.json|Cargo\.(toml|toml\.orig|lock)|README\.md|LICENSE"
+        r"|tools/ucd-[0-9.]+/UNICODE-LICENSE\.txt|src/normalization/LICENSES\.md|src/[a-z_/]+\.rs"
+    ),
+    "text-policy": re.compile(
+        r"\.cargo_vcs_info\.json|Cargo\.(toml|toml\.orig|lock)|README\.md|LICENSE|LICENSES\.md"
+        r"|UNICODE-LICENSE\.txt|build\.rs|catalogue\.toml|src/[a-z0-9_/-]+\.rs"
+    ),
+}
+# crates.io refuses a larger .crate.
+CRATE_LIMIT = 10 * 1024 * 1024
 
 
 def soname() -> str:
@@ -501,6 +522,58 @@ def package_js(wasm: Path, simd_wasm: Path, admit_wasm: Path, admit_simd_wasm: P
     return path
 
 
+def crate_notices(name: str) -> set[str]:
+    """The notices crate `name` must hold: the MIT text, the redistribution notices and the Unicode
+    license its tables need."""
+    if name == "bounded-unicode":
+        return {"LICENSE", "src/normalization/LICENSES.md",
+                unicode_license().relative_to(ROOT / name).as_posix()}
+    return {"LICENSE", "LICENSES.md", "UNICODE-LICENSE.txt"}
+
+
+def check_crate(crate: Path, name: str, commit: str | None) -> list[str]:
+    """The files of the .crate `crate`, after checking that it holds only what CRATE_FILES allows,
+    every notice, and, given `commit`, Cargo's record of that clean commit."""
+    if crate.stat().st_size > CRATE_LIMIT:
+        sys.exit(f"{crate.name} is {crate.stat().st_size:,} bytes; crates.io takes at most {CRATE_LIMIT:,}")
+    prefix = crate.name.removesuffix(".crate") + "/"
+    with tarfile.open(crate) as archive:
+        members = archive.getmembers()
+        files = sorted(member.name.removeprefix(prefix) for member in members if member.isfile())
+        info = archive.extractfile(prefix + ".cargo_vcs_info.json") if commit else None
+        vcs = json.loads(info.read()) if info else None
+    outside = [member.name for member in members if not member.name.startswith(prefix)]
+    unexpected = [path for path in files if not CRATE_FILES[name].fullmatch(path)]
+    missing = sorted(crate_notices(name) - set(files))
+    if outside or unexpected or missing:
+        sys.exit(f"{crate.name}: outside its directory {outside}, files its include should not take "
+                 f"{unexpected}, missing notices {missing}")
+    if commit and vcs != {"git": {"sha1": commit}, "path_in_vcs": name}:
+        sys.exit(f"{crate.name} records {vcs}, not the clean commit {commit}")
+    return files
+
+
+def package_crates(commit: str) -> list[Path]:
+    """The crates as `cargo package` makes them for crates.io, each built from its packaged files
+    alone, in publication order."""
+    for name in CRATES:
+        version = tomllib.loads((ROOT / name / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
+        if version != VERSION:
+            sys.exit(f"{name} is version {version}, the release {VERSION}")
+    cargo("package", *[argument for name in CRATES for argument in ("-p", name)])
+    out = RELEASE / "crates"
+    crates = []
+    for name in CRATES:
+        crate = out / f"{name}-{VERSION}.crate"
+        write(crate, (ROOT / "target/package" / crate.name).read_bytes())
+        files = check_crate(crate, name, commit)
+        print(f"ok: {crate.name} holds {len(files)} files: {', '.join(path for path in files if '/' not in path)} "
+              f"and {len([path for path in files if '/' in path])} in subdirectories", flush=True)
+        crates.append(crate)
+    sha256sums(out)
+    return crates
+
+
 def check_packaged_docs_links(docs: Path, commit: str) -> None:
     repository_links = re.compile(re.escape(SOURCE_URL) + r"/(?:blob|tree)/([^/)]+)/")
     for page in sorted(docs.rglob("*.md")):
@@ -737,6 +810,66 @@ def prove_js(tgz: Path, pin: Path | None, edition: str) -> None:
         print(run(["node", "check.mjs", edition, *pinned], cwd=work, env=clean_env()), end="", flush=True)
 
 
+def rust_example() -> str:
+    """The text-policy README's Rust example as a program."""
+    found = re.findall(r"^```rust\n(.*?)^```$", (ROOT / "text-policy/README.md").read_text(encoding="utf-8"),
+                       re.M | re.S)
+    if len(found) != 1:
+        sys.exit("text-policy/README.md needs exactly one rust block, the example a dependent project runs")
+    body = found[0]
+    uses, _, statements = body.partition(";\n\n")
+    indented = "".join(f"    {line}" if line.strip() else line for line in statements.splitlines(True))
+    return f"{uses};\n\nfn main() -> Result<(), Box<dyn std::error::Error>> {{\n{indented}    Ok(())\n}}\n"
+
+
+def prove_crates(crates: list[Path], commit: str) -> None:
+    """Build the README's example against the packaged crates and install text-inspect from them,
+    with a fresh Cargo home whose crates.io is the packaged crates alone, so nothing comes from this
+    checkout or the gate's cache."""
+    registry = WORK / "crates-io"
+    for crate in crates:
+        with tarfile.open(crate) as archive:
+            archive.extractall(registry, filter="data")
+        unpacked = registry / crate.name.removesuffix(".crate")
+        checksum = {"files": {}, "package": hashlib.sha256(crate.read_bytes()).hexdigest()}
+        write(unpacked / ".cargo-checksum.json", json.dumps(checksum))
+    home = WORK / "cargo-home"
+    write(home / "config.toml", f'[source.crates-io]\nreplace-with = "packaged"\n\n[source.packaged]\n'
+                                f'directory = "{registry}"\n')
+    env = clean_env()
+    env.update(CARGO_HOME=str(home), CARGO_TARGET_DIR=str(WORK / "rust-target"), CARGO_NET_OFFLINE="true",
+               RUSTUP_AUTO_INSTALL="0", TMPDIR=str(ROOT / "target/gate/tmp"))
+    project = WORK / "rust"
+    write(project / "Cargo.toml", f'[package]\nname = "dependent"\nversion = "0.0.0"\nedition = "2024"\n'
+                                  f'publish = false\n\n[dependencies]\ntext-policy = "{VERSION}"\n\n[workspace]\n')
+    write(project / "src/main.rs", rust_example())
+    run(["cargo", "build", "--quiet", "--offline"], cwd=project, env=env)
+    done = subprocess.run([WORK / "rust-target/debug/dependent"], capture_output=True, text=True, env=env)
+    if done.returncode != 0 or done.stderr:
+        sys.exit(f"the text-policy README's Rust example, built against the packaged crates, exited "
+                 f"{done.returncode} or refused:\n{done.stderr}")
+    print("ok: the text-policy README's Rust example accepts its value against the packaged crates", flush=True)
+    run(["cargo", "install", "--quiet", "--offline", "--root", str(WORK / "cargo-bin"), "text-policy",
+         "--version", VERSION], cwd=WORK, env=env)
+    inspector = str(WORK / "cargo-bin/bin/text-inspect")
+    version = run([inspector, "--version"], cwd=WORK, env=env).strip()
+    if version != f"text-inspect {VERSION} ({commit})":
+        sys.exit(f"the installed text-inspect says {version!r}, not version {VERSION} at {commit}")
+    help_text = run([inspector, "--help"], cwd=WORK, env=env)
+    section = re.split(r"\n(?=\S)", help_text.partition("\nPresets, for --policy\n")[2], maxsplit=1)[0]
+    presets = re.findall(r"^    (\S+) ", section, re.M)
+    if not presets:
+        sys.exit("the installed text-inspect's help lists no presets")
+    for preset in presets:
+        done = subprocess.run([inspector, "--policy", preset, "-"], input="Caf\u00e9\u202e\n".encode(),
+                              capture_output=True, cwd=WORK, env=env)
+        if done.returncode != 1 or b"error[bidi-controls" not in done.stdout:
+            sys.exit(f"the installed text-inspect --policy {preset} did not refuse U+202E: "
+                     f"{done.returncode}\n{done.stdout.decode(errors='replace')}")
+    print(f"ok: cargo install text-policy gives {version}; its help runs; {', '.join(presets)} refuse U+202E",
+          flush=True)
+
+
 def guide_edition() -> str:
     """The edition the guide's Python example names, which each package must install alone."""
     found = EDITION_LINE.findall(example("python")[0])
@@ -943,6 +1076,22 @@ def self_test() -> None:
         (rustdocs / "index.html").write_text('<script src="src-files.js"></script>\n', encoding="utf-8")
         require_exit(lambda: check_no_rustdoc_source(rustdocs), "links to source pages remain", "leftover src link")
 
+        def crate(name: str, files: list[str]) -> Path:
+            path = Path(scratch) / f"{name}-{VERSION}.crate"
+            with tarfile.open(path, "w:gz") as archive:
+                for file in files:
+                    info = tarfile.TarInfo(f"{name}-{VERSION}/{file}")
+                    archive.addfile(info, io.BytesIO(b""))
+            return path
+
+        notices = sorted(crate_notices("text-policy"))
+        check_crate(crate("text-policy", ["Cargo.toml", "src/lib.rs", *notices]), "text-policy", None)
+        require_exit(lambda: check_crate(crate("text-policy", ["src/lib.rs", "tests/data.txt", *notices]),
+                                         "text-policy", None), "'tests/data.txt'", "crate file outside include")
+        require_exit(lambda: check_crate(crate("text-policy", ["src/lib.rs", "LICENSE"]), "text-policy", None),
+                     "missing notices ['LICENSES.md', 'UNICODE-LICENSE.txt']", "crate without notices")
+
+    assert rust_example().startswith("use text_policy::") and "fn main()" in rust_example()
     print("package-release.py self-test passed.")
 
 
@@ -995,8 +1144,10 @@ def main() -> None:
         ROOT / "target/wasm-simd/wasm32-unknown-unknown/wasm-size/text_policy_ffi.wasm",
         commit,
     )
+    crates = package_crates(commit)
     package_docs()
     package_spec_and_guides(commit)
+    prove_crates(crates, commit)
     prove_c(c, target)
     pin = prove_python(wheel, edition)
     prove_js(tgz, pin, edition)

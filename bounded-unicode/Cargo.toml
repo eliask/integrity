@@ -3,11 +3,15 @@ name = "bounded-unicode"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
-publish = false
 description = "Unicode normalization with bounded scratch storage, grapheme segmentation and property lookups."
 repository = "https://github.com/eliask/integrity"
 readme = "README.md"
 license = "MIT AND Unicode-3.0"
+keywords = ["unicode", "normalization", "grapheme", "emoji", "segmentation"]
+categories = ["text-processing", "internationalization"]
+# The code, the license notices and the README; the Unicode inputs the tables are generated from
+# and their generators stay in the repository.
+include = ["/src/**", "/tools/ucd-18.0.0/UNICODE-LICENSE.txt", "/README.md", "/LICENSE"]
 
 [features]
 default = ["edition-u18", "emoji", "ivd"]

@@ -342,8 +342,11 @@ def main(argv=None):
             if path.suffix.lower() in MARKDOWN:
                 md_tokens.extend(HEX_TOKEN.findall(" ".join(decode_lines(path.read_bytes()))))
         _batch_resolve_commits(root, md_tokens, commits)
+        # A symlinked page, such as a crate's copy of a license notice, is checked at its target,
+        # where its relative links resolve.
         for name in sorted(files):
-            check_file(name, known_paths, commits, problems)
+            if not (root / name).is_symlink():
+                check_file(name, known_paths, commits, problems)
     except (OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"check-md-links: {error}")
 
