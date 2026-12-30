@@ -516,7 +516,7 @@ pub(crate) struct EditionBackend {
     #[cfg(feature = "emoji")]
     pub emoji_arcs: &'static [u32],
     #[cfg(feature = "emoji")]
-    pub emoji_ranks: &'static [u16],
+    pub emoji_prefix_multiplier: u32,
     #[cfg(feature = "emoji")]
     pub text_presentation: &'static [u32],
     /// 256-bit bitmap over BMP pages (`cp >> 8` in `0..256`) that contain at least one emoji
@@ -672,7 +672,7 @@ macro_rules! edition_backend {
             #[cfg(feature = "emoji")]
             emoji_arcs: $properties::EMOJI_ARCS,
             #[cfg(feature = "emoji")]
-            emoji_ranks: $properties::EMOJI_RANKS,
+            emoji_prefix_multiplier: $properties::EMOJI_PREFIX_MULTIPLIER,
             #[cfg(feature = "emoji")]
             text_presentation: $properties::TEXT_PRESENTATION,
             #[cfg(feature = "emoji")]
@@ -1678,8 +1678,6 @@ mod tests {
     #[cfg(feature = "emoji")]
     static TEST_EMOJI_ARCS: &[u32] = &[(0x78 << 11) | 1, (0x79 << 11) | 2];
     #[cfg(feature = "emoji")]
-    static TEST_EMOJI_RANKS: &[u16] = &[1, 1];
-    #[cfg(feature = "emoji")]
     static TEST_TEXT_PRESENTATION: &[u32] = &[0x7A];
 
     pub(crate) static TEST_EDITION_BACKEND: EditionBackend = EditionBackend {
@@ -1737,7 +1735,7 @@ mod tests {
         #[cfg(feature = "emoji")]
         emoji_arcs: TEST_EMOJI_ARCS,
         #[cfg(feature = "emoji")]
-        emoji_ranks: TEST_EMOJI_RANKS,
+        emoji_prefix_multiplier: 31,
         #[cfg(feature = "emoji")]
         text_presentation: TEST_TEXT_PRESENTATION,
         #[cfg(feature = "emoji")]
@@ -2129,6 +2127,32 @@ mod tests {
             TEST_EDITION.registered_variation_sequence('0', '\u{FE00}'),
             None
         );
+    }
+
+    #[cfg(all(feature = "edition-u18", feature = "emoji"))]
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn every_emoji_prefix_is_a_distinct_cursor() {
+        // Walk every prefix of every sequence: cursors compare by their prefix hash, which must
+        // differ for any two prefixes.
+        let backend = Edition::U18.backend;
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![Edition::U18.emoji_cursor()];
+        while let Some(cursor) = stack.pop() {
+            assert!(
+                seen.insert(cursor.prefix),
+                "two emoji prefixes share a cursor"
+            );
+            let state = usize::from(cursor.state);
+            let (start, end) = (
+                backend.emoji_records[state].0,
+                backend.emoji_records[state + 1].0,
+            );
+            for &arc in &backend.emoji_arcs[usize::from(start)..usize::from(end)] {
+                stack.push(cursor.step(char::from_u32(arc >> 11).unwrap()).unwrap());
+            }
+        }
+        assert!(seen.len() > 10_000, "{} prefixes", seen.len());
     }
 
     #[cfg(all(feature = "edition-u18", feature = "ivd"))]

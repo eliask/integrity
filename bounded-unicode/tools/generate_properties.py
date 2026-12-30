@@ -723,7 +723,6 @@ def emoji_tables(data, out):
     classes = {}
     keys = []
     state = [None] * len(raw_nodes)
-    deltas = []
     for i in reversed(range(len(raw_nodes))):
         lo, hi, node_facts, continuation = raw_nodes[i]
         out_edges = raw_edges[lo:hi]
@@ -732,17 +731,13 @@ def emoji_tables(data, out):
         assert all(a[0] < b[0] for a, b in zip(out_edges, out_edges[1:]))
         assert 0 <= node_facts < 256 and 0 <= continuation < 256
         key = node_facts, continuation, tuple((cp, state[child]) for cp, child in out_edges)
-        relative = tuple(child - i for _, child in out_edges)
         if key not in classes:
             classes[key] = len(keys)
             keys.append(key)
-            deltas.append(relative)
         state[i] = classes[key]
-        assert relative == deltas[state[i]]
 
     num_states = len(keys)
     assert num_states <= 2048
-    assert len(raw_nodes) <= 0x10000
     assert state[0] == num_states - 1
     remap = [num_states - 1 - s for s in range(num_states)]
     state = [remap[s] for s in state]
@@ -750,26 +745,27 @@ def emoji_tables(data, out):
 
     records = []
     arcs = []
-    ranks = []
-    for (node_facts, continuation, out_edges), relative in zip(
-        reversed(keys), reversed(deltas), strict=True
-    ):
+    for node_facts, continuation, out_edges in reversed(keys):
         records.append((len(arcs), node_facts, continuation))
-        for (cp, old_target), delta in zip(out_edges, relative, strict=True):
+        for cp, old_target in out_edges:
             target = remap[old_target]
-            assert 0 <= cp < LIMIT and 0 <= target < num_states and 0 <= delta <= 0xFFFF
+            assert 0 <= cp < LIMIT and 0 <= target < num_states
             arcs.append((cp << 11) | target)
-            ranks.append(delta)
     assert len(arcs) <= 0xFFFF
     records.append((len(arcs), 0, 0))
 
+    # A cursor tells prefixes apart by a hash of the scalars it stepped on, prefix * multiplier +
+    # scalar in u32 arithmetic, which must differ for every prefix of every sequence: the first
+    # odd multiplier from the golden ratio up for which no two trie nodes collide.
     visited = set()
     valid_flags = []
     flag_bit = facts["VALID_FLAG_TAG"]
+    prefixes = []
 
     def verify(i, j, prefix):
         assert i == len(visited) and i not in visited and j == state[i]
         visited.add(i)
+        prefixes.append(prefix)
         lo, hi, node_facts, continuation = raw_nodes[i]
         offset, f, c = records[j]
         end = records[j + 1][0]
@@ -779,14 +775,27 @@ def emoji_tables(data, out):
             valid_flags.append("".join(chr(cp - 0xE0000) for cp in prefix[1:-1]))
         for k in range(offset, end):
             packed = arcs[k]
-            delta = ranks[k]
             cp, target = packed >> 11, packed & 2047
-            assert (cp, i + delta) == raw_edges[lo + k - offset]
-            verify(i + delta, target, prefix + (cp,))
+            edge_cp, child = raw_edges[lo + k - offset]
+            assert cp == edge_cp
+            verify(child, target, prefix + (cp,))
 
     verify(0, 0, ())
     assert len(visited) == len(raw_nodes)
     assert sorted(valid_flags) == flags
+
+    multiplier = 0x9E3779B1
+    while True:
+        hashes = set()
+        for prefix in prefixes:
+            h = 0
+            for cp in prefix:
+                h = (h * multiplier + cp) & 0xFFFFFFFF
+            hashes.add(h)
+        if len(hashes) == len(prefixes):
+            break
+        multiplier += 2
+    out.write(f'\n#[cfg(feature = "emoji")]\npub(super) const EMOJI_PREFIX_MULTIPLIER: u32 = 0x{multiplier:08X};\n')
 
     chunked_table(
         out,
@@ -802,14 +811,6 @@ def emoji_tables(data, out):
         "u32",
         (f"0x{arc:08X}" for arc in arcs),
         8,
-        cfg='feature = "emoji"',
-    )
-    chunked_table(
-        out,
-        "EMOJI_RANKS",
-        "u16",
-        (f"{delta}" for delta in ranks),
-        16,
         cfg='feature = "emoji"',
     )
     table(

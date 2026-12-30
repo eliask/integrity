@@ -37,8 +37,10 @@ impl SequenceFacts {
 #[derive(Clone, Copy)]
 pub struct EmojiCursor {
     backend: &'static EditionBackend,
-    state: u16,
-    prefix: u16,
+    pub(crate) state: u16,
+    /// A hash of the scalars stepped on, which the generator checks is distinct for every prefix
+    /// of the edition's sequences.
+    pub(crate) prefix: u32,
 }
 
 impl fmt::Debug for EmojiCursor {
@@ -89,9 +91,9 @@ impl EmojiCursor {
 pub(crate) fn step_in(
     backend: &EditionBackend,
     state: u16,
-    prefix: u16,
+    prefix: u32,
     scalar: char,
-) -> Option<(u16, u16)> {
+) -> Option<(u16, u32)> {
     #[cfg(feature = "emoji")]
     {
         let idx = usize::from(state);
@@ -104,10 +106,9 @@ pub(crate) fn step_in(
         let i = arcs.binary_search_by_key(&cp, |&arc| arc >> 11).ok()?;
         let packed = *arcs.get(i)?;
         let next_state = u16::try_from(packed & 0x7FF).ok()?;
-        let delta = *backend
-            .emoji_ranks
-            .get(usize::from(start).checked_add(i)?)?;
-        let next_prefix = prefix.checked_add(delta)?;
+        let next_prefix = prefix
+            .wrapping_mul(backend.emoji_prefix_multiplier)
+            .wrapping_add(cp);
         Some((next_state, next_prefix))
     }
     #[cfg(not(feature = "emoji"))]
