@@ -584,19 +584,23 @@ def package_crates(commit: str) -> list[Path]:
         version = tomllib.loads((ROOT / name / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
         if version != VERSION:
             sys.exit(f"{name} is version {version}, the release {VERSION}")
-    # `cargo package` verifies each crate against the others through a temporary registry, which
-    # Cargo unpacks into CARGO_HOME and never unpacks again for the same version: a copy from an
-    # earlier run would verify today's crates against yesterday's sources. Only that registry can
-    # have put these crates there, since the build is offline, so drop them first.
+    # `cargo package` verifies each crate against the others through a temporary registry. Cargo
+    # treats a registry crate of a given version as immutable: it unpacks it into CARGO_HOME once
+    # and reuses its compiled library from the target directory, so an earlier run's copy would
+    # verify today's crates against yesterday's sources. Only that registry can have put these
+    # crates there, since the build is offline: drop their unpacked copies, and package in a
+    # target directory of its own, emptied first.
     for unpacked in (CARGO_HOME / "registry/src").glob("*/*"):
         if unpacked.name in {f"{name}-{VERSION}" for name in CRATES} and unpacked.is_dir():
             shutil.rmtree(unpacked)
-    cargo("package", *[argument for name in CRATES for argument in ("-p", name)])
+    package_target = ROOT / "target/gate/package-crates"
+    shutil.rmtree(package_target, ignore_errors=True)
+    cargo("package", *[argument for name in CRATES for argument in ("-p", name)], target_dir=package_target)
     out = RELEASE / "crates"
     crates = []
     for name in CRATES:
         crate = out / f"{name}-{VERSION}.crate"
-        write(crate, (ROOT / "target/package" / crate.name).read_bytes())
+        write(crate, (package_target / "package" / crate.name).read_bytes())
         files = check_crate(crate, name, commit)
         print(f"ok: {crate.name} holds {len(files)} files: {', '.join(path for path in files if '/' not in path)} "
               f"and {len([path for path in files if '/' in path])} in subdirectories", flush=True)
