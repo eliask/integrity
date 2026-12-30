@@ -247,8 +247,41 @@ jobs:
             jq -e --arg source "Built from commit $GITHUB_SHA." '.isDraft and (.body | startswith($source))'
           gh release upload "$TAG" dist/* --clobber
 
+  # The crates for crates.io, the same bytes on every machine with this Cargo, so the bytes
+  # crates.io serves can be compared with the attested ones. cargo package builds each crate from its
+  # packaged files alone.
+  crates:
+    needs: draft
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Package the crates
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+          cargo "+$RUST_VERSION" package --locked -p bounded-unicode -p text-policy
+          mkdir dist
+          cp "target/package/bounded-unicode-${TAG#v}.crate" "target/package/text-policy-${TAG#v}.crate" dist/
+      - name: Attest their provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Upload them to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" --json isDraft,body |
+            jq -e --arg source "Built from commit $GITHUB_SHA." '.isDraft and (.body | startswith($source))'
+          gh release upload "$TAG" dist/* --clobber
+
   publish:
-    needs: [checks, build, js]
+    needs: [checks, build, js, crates]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
