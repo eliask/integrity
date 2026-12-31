@@ -1787,6 +1787,47 @@ pub(super) fn bom_conflict(input: &[u8], encoding: super::InputEncoding) -> Opti
     ))
 }
 
+/// The UTF-16 encoding of text whose first bytes `probe` holds a NUL byte, so that the probe
+/// for binary input reads it as text in that encoding rather than skipping it: a UTF-16
+/// byte-order mark, or NUL bytes beside ASCII characters, as UTF-16 stores them. The probe may
+/// end inside a character, so a trailing odd byte or lone high surrogate is set aside.
+pub(super) fn utf16_text(probe: &[u8]) -> Option<super::InputEncoding> {
+    use super::InputEncoding::{Utf16Be, Utf16Le};
+    let even = probe.get(..probe.len() & !1).unwrap_or_default();
+    // The probe without a high surrogate that its end cut from its pair.
+    let trimmed = |little: bool| {
+        let cut = even.len().checked_sub(2).filter(|&at| {
+            let lead = if little {
+                even.get(at + 1)
+            } else {
+                even.get(at)
+            };
+            lead.is_some_and(|b| (0xD8..=0xDB).contains(b))
+        });
+        cut.map_or(even, |at| even.get(..at).unwrap_or_default())
+    };
+    let decodes = |little: bool| {
+        let units = trimmed(little).chunks_exact(2).map(|pair| match *pair {
+            [a, b] if little => u16::from_le_bytes([a, b]),
+            [a, b] => u16::from_be_bytes([a, b]),
+            _ => 0,
+        });
+        char::decode_utf16(units).all(|c| c.is_ok())
+    };
+    match even {
+        [0xFF, 0xFE, ..] => decodes(true).then_some(Utf16Le),
+        [0xFE, 0xFF, ..] => decodes(false).then_some(Utf16Be),
+        _ => match (
+            utf16_without_signature(trimmed(true)),
+            utf16_without_signature(trimmed(false)),
+        ) {
+            (Some(("UTF-16LE", _)), _) => Some(Utf16Le),
+            (_, Some(("UTF-16BE", _))) => Some(Utf16Be),
+            _ => None,
+        },
+    }
+}
+
 /// The UTF-16 encoding `input` reads as when it has no byte-order mark: an even length that
 /// decodes in that byte order, with at least two units of an ASCII character beside a NUL byte,
 /// more than in the other order and at least a quarter of all units, as UTF-16 text in any
@@ -3965,6 +4006,142 @@ pub(super) fn admission(
                 {
                     w.change_lines(out, args, cut, policy, source, &mut ctx)?;
                 }
+                // The next step, which the text report gives after the places and each GitHub
+                // annotation and SARIF result carries, so a reader of either can act on it.
+                let mut steps = String::new();
+                if text(args) || args.format.annotates() {
+                    // Text that looks like UTF-16 read as UTF-8 needs its encoding, not a
+                    // cleaning: that is the one next step.
+                    let malformed = refusal.at == CheckPoint::Ingress;
+                    if let Some(line) = encoding_hint(probe, args.encoding, malformed) {
+                        writeln!(steps, "  {line}")?;
+                    } else if let Some(w) = whole {
+                        if let (Some(hint), Context::Window(locator)) = (w.hint, &mut ctx) {
+                            hint_lines(&mut steps, args, locator, edition, hint)?;
+                        }
+                        for manual in w.hint.map_or(&[][..], |hint| &hint.manual) {
+                            match manual {
+                                Manual::SignatureBeforeShebang => writeln!(
+                                    steps,
+                                    "  the byte-order mark stands before #!, where it stops the \
+                                     script from running: save the file without it, as UTF-8 \
+                                     without a signature"
+                                )?,
+                                // Said with the other layout controls, below.
+                                Manual::DirectionMarks { .. } => {}
+                                Manual::UnresolvedSpelling => writeln!(
+                                    steps,
+                                    "  a joiner or zero width space in a spelling that real text \
+                                     uses but no source documents is not removed automatically: \
+                                     check the word with someone who writes the language, and \
+                                     remove it only if it does nothing there"
+                                )?,
+                                Manual::ByteOrderMarkInText => writeln!(
+                                    steps,
+                                    "  a byte-order mark inside the text can keep a line from \
+                                     breaking or be the signature of a file joined onto another: \
+                                     use U+2060 WORD JOINER where the line must not break, or, if \
+                                     it is a signature, add --remove U+FEFF to the cleaning"
+                                )?,
+                                Manual::C1CodePage => {
+                                    if let Some(hint) = w.hint {
+                                        for (choice, command) in &hint.code_page_choices {
+                                            let pairs: Vec<String> = choice
+                                                .mappings()
+                                                .iter()
+                                                .map(|&(from, to)| {
+                                                    format!(
+                                                        "U+{:04X} -> {}",
+                                                        u32::from(from),
+                                                        scalar_label(edition, to)
+                                                    )
+                                                })
+                                                .collect();
+                                            let unmapped: Vec<String> = choice
+                                                .unmapped()
+                                                .iter()
+                                                .map(|&scalar| {
+                                                    format!("U+{:04X}", u32::from(scalar))
+                                                })
+                                                .collect();
+                                            let mut detail = pairs.join(", ");
+                                            if !unmapped.is_empty() {
+                                                if !detail.is_empty() {
+                                                    detail.push_str("; ");
+                                                }
+                                                let _ = write!(
+                                                    detail,
+                                                    "unassigned: {}",
+                                                    unmapped.join(", ")
+                                                );
+                                            }
+                                            writeln!(
+                                                steps,
+                                                "  if the source was {} ({}):",
+                                                choice.label(),
+                                                detail
+                                            )?;
+                                            if let Some(command) = command {
+                                                writeln!(steps, "    {command}")?;
+                                            }
+                                        }
+                                    }
+                                }
+                                Manual::AcceptedElsewhere { scalar } => {
+                                    let places: Vec<String> = refusal
+                                        .violations
+                                        .iter()
+                                        .filter(|(_, reason, _)| {
+                                            reason.kind().and_then(MatchKind::scalar)
+                                                == Some(*scalar)
+                                        })
+                                        .filter_map(|(_, _, loc)| stream_location_first_range(loc))
+                                        .filter_map(|range| ctx.position(range.start))
+                                        .map(|Position { line, column }| format!("{line}:{column}"))
+                                        .fold(Vec::new(), |mut places, place| {
+                                            if !places.contains(&place) {
+                                                places.push(place);
+                                            }
+                                            places
+                                        });
+                                    writeln!(
+                                        steps,
+                                        "  {} is refused at {}, but the policy accepts it \
+                                         elsewhere in the file, so no cleaning removes it: change \
+                                         it by hand there",
+                                        scalar_label(edition, *scalar),
+                                        places.join(", ")
+                                    )?;
+                                }
+                                _ => {}
+                            }
+                        }
+                        let repairs = w.hint.is_some_and(|hint| {
+                            hint.manual.iter().any(|manual| {
+                                matches!(manual, Manual::DirectionMarks { action } if *action == Action::Repair)
+                            })
+                        });
+                        let layout: Vec<RuleId> = LAYOUT_CONTROLS
+                            .into_iter()
+                            .filter(|rule| {
+                                refusal.violations.iter().any(|(_, reason, _)| {
+                                    matches!(**reason, Reason::Rule { id, .. } if id == *rule)
+                                })
+                            })
+                            .collect();
+                        if !layout.is_empty() {
+                            writeln!(steps, "  {}", layout_hint(args, &layout, repairs, source))?;
+                        }
+                    } else {
+                        steps.write_str(
+                            "  note: automatic cleaning suggestion omitted for streamed input (> 64 KiB)\n",
+                        )?;
+                    }
+                }
+                let next_step: String = steps
+                    .lines()
+                    .map(|line| format!("; {}", line.trim_start()))
+                    .collect();
                 let kept = cut.keep(groups.len(), args.findings_cap, 1);
                 let mut excerpt_omitted = false;
                 for group in groups.iter().take(kept) {
@@ -4004,7 +4181,7 @@ pub(super) fn admission(
                         &match (args.format, group.reasons.get(1..)) {
                             (Format::Sarif, Some(rest)) if !rest.is_empty() => {
                                 format!(
-                                    "{} (also {})",
+                                    "{} (also {}){next_step}",
                                     group.message,
                                     rest.iter()
                                         .map(|id| diagnostic::shown_id(id))
@@ -4012,6 +4189,7 @@ pub(super) fn admission(
                                         .join(", ")
                                 )
                             }
+                            _ if args.format.annotates() => format!("{}{next_step}", group.message),
                             _ => group.message.clone(),
                         },
                     )?;
@@ -4064,122 +4242,7 @@ pub(super) fn admission(
                     )?;
                 }
                 if text(args) {
-                    // Text that looks like UTF-16 read as UTF-8 needs its encoding, not a
-                    // cleaning: that is the one next step.
-                    let malformed = refusal.at == CheckPoint::Ingress;
-                    if let Some(line) = encoding_hint(probe, args.encoding, malformed) {
-                        writeln!(out, "  {line}")?;
-                    } else if let Some(w) = whole {
-                        if let (Some(hint), Context::Window(locator)) = (w.hint, &mut ctx) {
-                            hint_lines(out, args, locator, edition, hint)?;
-                        }
-                        for manual in w.hint.map_or(&[][..], |hint| &hint.manual) {
-                            match manual {
-                                Manual::SignatureBeforeShebang => writeln!(
-                                    out,
-                                    "  the byte-order mark stands before #!, where it stops the \
-                                     script from running: save the file without it, as UTF-8 \
-                                     without a signature"
-                                )?,
-                                Manual::DirectionMarks { action } => {
-                                    writeln!(
-                                        out,
-                                        "  {}",
-                                        direction_mark_hint(args, *action, source)
-                                    )?;
-                                }
-                                Manual::UnresolvedSpelling => writeln!(
-                                    out,
-                                    "  a joiner or zero width space in a spelling that real text \
-                                     uses but no source documents is not removed automatically: \
-                                     check the word with someone who writes the language, and \
-                                     remove it only if it does nothing there"
-                                )?,
-                                Manual::ByteOrderMarkInText => writeln!(
-                                    out,
-                                    "  a byte-order mark inside the text can keep a line from \
-                                     breaking or be the signature of a file joined onto another: \
-                                     use U+2060 WORD JOINER where the line must not break, or, if \
-                                     it is a signature, add --remove U+FEFF to the cleaning"
-                                )?,
-                                Manual::C1CodePage => {
-                                    if let Some(hint) = w.hint {
-                                        for (choice, command) in &hint.code_page_choices {
-                                            let pairs: Vec<String> = choice
-                                                .mappings()
-                                                .iter()
-                                                .map(|&(from, to)| {
-                                                    format!(
-                                                        "U+{:04X} -> {}",
-                                                        u32::from(from),
-                                                        scalar_label(edition, to)
-                                                    )
-                                                })
-                                                .collect();
-                                            let unmapped: Vec<String> = choice
-                                                .unmapped()
-                                                .iter()
-                                                .map(|&scalar| {
-                                                    format!("U+{:04X}", u32::from(scalar))
-                                                })
-                                                .collect();
-                                            let mut detail = pairs.join(", ");
-                                            if !unmapped.is_empty() {
-                                                if !detail.is_empty() {
-                                                    detail.push_str("; ");
-                                                }
-                                                let _ = write!(
-                                                    detail,
-                                                    "unassigned: {}",
-                                                    unmapped.join(", ")
-                                                );
-                                            }
-                                            writeln!(
-                                                out,
-                                                "  if the source was {} ({}):",
-                                                choice.label(),
-                                                detail
-                                            )?;
-                                            if let Some(command) = command {
-                                                writeln!(out, "    {command}")?;
-                                            }
-                                        }
-                                    }
-                                }
-                                Manual::AcceptedElsewhere { scalar } => {
-                                    let places: Vec<String> = refusal
-                                        .violations
-                                        .iter()
-                                        .filter(|(_, reason, _)| {
-                                            reason.kind().and_then(MatchKind::scalar)
-                                                == Some(*scalar)
-                                        })
-                                        .filter_map(|(_, _, loc)| stream_location_first_range(loc))
-                                        .filter_map(|range| ctx.position(range.start))
-                                        .map(|Position { line, column }| format!("{line}:{column}"))
-                                        .fold(Vec::new(), |mut places, place| {
-                                            if !places.contains(&place) {
-                                                places.push(place);
-                                            }
-                                            places
-                                        });
-                                    writeln!(
-                                        out,
-                                        "  {} is refused at {}, but the policy accepts it \
-                                         elsewhere in the file, so no cleaning removes it: change \
-                                         it by hand there",
-                                        scalar_label(edition, *scalar),
-                                        places.join(", ")
-                                    )?;
-                                }
-                                _ => {}
-                            }
-                        }
-                    } else {
-                        out.write_str(
-                            "  note: automatic cleaning suggestion omitted for streamed input (> 64 KiB)\n",
-                        )?;
-                    }
+                    out.write_str(&steps)?;
                 }
             }
         }
@@ -4400,53 +4463,98 @@ fn limited_counts(
     Ok(())
 }
 
-/// What to do about a refused direction mark, which no cleaning removes in one command: check how
-/// the text reads without it and, where removing it is right, choose that on purpose with the
-/// policy's repair; under a policy that repairs nothing, such as `source`, the suggestion's
-/// `action` permits marks instead, for reviewed localization data.
-fn direction_mark_hint(args: &Args, action: text_policy::Action, source: &Source<'_>) -> String {
-    let repairs = action == text_policy::Action::Repair;
-    let mut words: Vec<&[u8]> = vec![b"text-inspect"];
-    // The policy options as given, less any action they set for direction-marks.
-    let mut given = args.policy_args.iter().peekable();
-    while let Some(arg) = given.next() {
-        let action = matches!(arg.to_str(), Some("--reject" | "--repair" | "--permit"));
-        if action && given.peek().is_some_and(|rule| *rule == "direction-marks") {
-            given.next();
-            continue;
+/// The layout controls that reviewed translations hold on purpose, which a translation
+/// directory's path line permits together.
+const LAYOUT_CONTROLS: [RuleId; 3] = [
+    RuleId::DIRECTION_MARKS,
+    RuleId::SOFT_HYPHENS,
+    RuleId::WORD_JOINERS,
+];
+
+/// The next step for refused layout controls (`layout`, of [`LAYOUT_CONTROLS`]): what each
+/// does, then, for reviewed localization data, the check with them permitted and the path line
+/// that permits all three for its directory. A policy that repairs direction marks gets the
+/// repair chosen on purpose instead.
+fn layout_hint(args: &Args, layout: &[RuleId], repairs: bool, source: &Source<'_>) -> String {
+    // The policy options as given, less any action they set for `rules`.
+    let policy_words = |rules: &[RuleId]| {
+        let mut words: Vec<&[u8]> = Vec::new();
+        let mut given = args.policy_args.iter().peekable();
+        while let Some(arg) = given.next() {
+            let action = matches!(arg.to_str(), Some("--reject" | "--repair" | "--permit"));
+            if action
+                && given.peek().is_some_and(|rule| {
+                    rule.to_str()
+                        .and_then(RuleId::resolve)
+                        .is_some_and(|rule| rules.contains(&rule))
+                })
+            {
+                given.next();
+                continue;
+            }
+            words.push(arg.as_encoded_bytes());
         }
-        words.push(arg.as_encoded_bytes());
-    }
-    words.extend([
-        if repairs {
-            &b"--repair"[..]
-        } else {
-            b"--permit"
-        },
-        b"direction-marks",
-    ]);
+        words
+    };
     let input = args.input_words();
-    words.extend(input.iter().map(Vec::as_slice));
     let path = source.command_path();
-    words.push(&path);
-    let command = super::change_list::shell_line(&words);
+    let command = |verb: &'static [u8], rules: &[RuleId]| {
+        let mut words: Vec<&[u8]> = vec![b"text-inspect"];
+        words.extend(policy_words(rules));
+        for rule in rules {
+            words.extend([verb, rule.family().as_bytes()]);
+        }
+        words.extend(input.iter().map(Vec::as_slice));
+        words.push(&path);
+        super::change_list::shell_line(&words)
+    };
     let piped = if source.piped() {
         ", giving it the same text on standard input"
     } else {
         ""
     };
-    if repairs {
-        format!(
+    if repairs && layout == [RuleId::DIRECTION_MARKS] {
+        return format!(
             "a direction mark controls reading order: check how the text reads without it, and if \
-             removing it is right, choose the repair on purpose{piped}: {command}"
-        )
-    } else {
-        format!(
-            "a direction mark controls reading order: check how the text reads without it; if \
-             the file is reviewed localization data, check it with the marks permitted{piped}: \
-             {command}"
-        )
+             removing it is right, choose the repair on purpose{piped}: {}",
+            command(b"--repair", layout)
+        );
     }
+    let what: Vec<&str> = layout
+        .iter()
+        .map(|&rule| match rule {
+            RuleId::DIRECTION_MARKS => {
+                "a direction mark controls reading order: check how the text reads without it"
+            }
+            RuleId::SOFT_HYPHENS => "a soft hyphen marks where a long word may break",
+            _ => "a word joiner keeps a line from breaking",
+        })
+        .collect();
+    let names: Vec<&str> = layout
+        .iter()
+        .map(|&rule| match rule {
+            RuleId::DIRECTION_MARKS => "direction marks",
+            RuleId::SOFT_HYPHENS => "soft hyphens",
+            _ => "word joiners",
+        })
+        .collect();
+    let names = match names.as_slice() {
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [] => String::new(),
+    };
+    let mut print: Vec<&[u8]> = vec![b"text-inspect", b"--print-policy-string"];
+    print.extend(policy_words(&LAYOUT_CONTROLS));
+    for rule in LAYOUT_CONTROLS {
+        print.extend([&b"--permit"[..], rule.family().as_bytes()]);
+    }
+    format!(
+        "{}; if the file is reviewed localization data, check it with {names} permitted{piped}: \
+         {}, and give its directory a path line in .text-policy with the policy that {} prints",
+        what.join("; "),
+        command(b"--permit", layout),
+        super::change_list::shell_line(&print)
+    )
 }
 
 /// Whether the text a report names starts with a byte-order mark directly before `#!`.
@@ -6138,6 +6246,106 @@ pub(super) fn skipped(
     };
 }
 
+/// Why `policy` refuses `name`, a file's name as the diff, the list or the arguments give it,
+/// as a reviewer reads it: the characters its rules refuse, or that it is not UTF-8. Length
+/// limits are a field's, not a name's, so they do not apply.
+pub(super) fn name_refusal(policy: &Policy, name: &[u8]) -> Option<String> {
+    let edition = policy.edition();
+    let options = Options::for_max_input(u64::try_from(name.len().max(1)).unwrap_or(u64::MAX));
+    let Ok(Admission::Refuse(refused)) =
+        policy.admit(super::InputEncoding::Utf8.to_input(name), &options)
+    else {
+        return None;
+    };
+    let mut words: Vec<String> = Vec::new();
+    for found in refused.findings(edition).iter() {
+        let Some(primary) = found.primary() else {
+            continue;
+        };
+        if matches!(primary, Reason::Limit { .. }) {
+            continue;
+        }
+        let (id, message) = violation_words(edition, primary, false);
+        let line = format!("{message} ({id})");
+        if !words.contains(&line) {
+            words.push(line);
+        }
+    }
+    (!words.is_empty()).then(|| {
+        format!(
+            "the file name holds {}, so its contents were not checked; rename the file, or give \
+             its path a line in .text-policy",
+            words.join(", ")
+        )
+    })
+}
+
+/// The report of an input whose name its policy refuses: `PATH: refused under LABEL: the file
+/// name holds ...`, a JSON result with outcome `refuse` and the reason as `name_refused`, or a
+/// GitHub or SARIF error on the file.
+pub(super) fn name_refused(
+    out: &mut Output,
+    args: &Args,
+    check: &super::Check,
+    source: &Source<'_>,
+    reason: &str,
+) {
+    let _ = match args.format {
+        Format::Text => writeln!(out, "{}: {reason}", source.display),
+        Format::Github => diagnostic::line(
+            out,
+            diagnostic::Style::Github,
+            &source.display,
+            args.github_severity("error"),
+            None,
+            "file name",
+            reason,
+        ),
+        Format::Sarif => {
+            diagnostic::sarif_result(out, &source.display, "error", None, "file-name", reason)
+        }
+        Format::Json | Format::Jsonl => (|| {
+            write!(
+                out,
+                "{{\"schema\":{SCHEMA},\"operation\":\"{}\"",
+                check.operation()
+            )?;
+            if let Some(label) = check.label() {
+                out.write_str(",\"label\":")?;
+                records::string(out, label, true)?;
+            }
+            write!(out, ",\"edition\":\"{}\"", check.edition().id())?;
+            out.write_str(",\"outcome\":\"refuse\",\"exit\":1,\"name_refused\":")?;
+            records::string(out, reason, true)?;
+            write_paths(out, args, &source.paths())?;
+            out.write_str("}\n")
+        })(),
+    };
+}
+
+/// With `--changed-lines`, why a file was checked on every line rather than on the lines the
+/// diff adds: `PATH: every line checked: renamed from ...`, or a GitHub or SARIF note on the
+/// file. JSON results carry the findings on every line, so they need no note.
+pub(super) fn whole_note(out: &mut Output, args: &Args, source: &Source<'_>, why: &str) {
+    let message = format!("every line checked: {why}");
+    let _ = match args.format {
+        Format::Text => writeln!(out, "{}: {message}", source.display),
+        Format::Github => diagnostic::line(
+            out,
+            diagnostic::Style::Github,
+            &source.display,
+            "notice",
+            None,
+            "every line checked",
+            why,
+        ),
+        Format::Sarif => {
+            diagnostic::sarif_result(out, &source.display, "note", None, "text-inspect", &message)
+        }
+        Format::Json | Format::Jsonl => Ok(()),
+    };
+}
+
 /// `,"inputs":N,"outcomes":{"pass":N,...},"exit":N`: the totals that end a batch envelope, and
 /// with `--changed-lines` the places it left out on other lines.
 pub(super) fn batch_totals(out: &mut impl Write, args: &Args, tally: &Tally) -> fmt::Result {
@@ -6351,7 +6559,9 @@ pub(super) fn batch_summary(
         return writeln!(
             out,
             "{}",
-            if args.changed_lines.is_some() {
+            if tally.diff_empty {
+                " (the diff is empty)"
+            } else if args.changed_lines.is_some() {
                 " (the diff adds no lines to any file)"
             } else {
                 " (the --files-from list is empty)"
