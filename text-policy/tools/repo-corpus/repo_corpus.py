@@ -125,8 +125,8 @@ def build(sources=None, allow_any_version=True):
     return binary
 
 
-def text_inspect(binary, args, cwd=None):
-    proc = subprocess.run(["nice", "-n", "19", binary, *args], cwd=cwd, capture_output=True)
+def text_inspect(binary, args, cwd=None, stdin=None):
+    proc = subprocess.run(["nice", "-n", "19", binary, *args], cwd=cwd, capture_output=True, input=stdin)
     return proc.returncode, proc.stdout, proc.stderr
 
 
@@ -948,6 +948,18 @@ PLANTED_ISOLATE = "planted \u2067isolated\u2069\n"
 PLANTED_EMBEDDING = "planted \u202bembedded\u202c\n"
 
 
+def added_lines(patch):
+    """{path: the lines a unified diff adds to it, joined by LF, as bytes}."""
+    added, path = {}, None
+    for line in patch.split(b"\n"):
+        if line.startswith(b"+++ "):
+            name = line[4:]
+            path = name[2:].decode("utf-8", "backslashreplace") if name.startswith(b"b/") else None
+        elif path is not None and line.startswith(b"+"):
+            added.setdefault(path, []).append(line[1:])
+    return {path: b"\n".join(lines) + b"\n" for path, lines in added.items()}
+
+
 def accommodate(args):
     """Replay each commit the run refused under a repository's .text-policy, then plant a
     right-to-left override under each of its path lines: on a new line of a file a policy line
@@ -966,8 +978,11 @@ def accommodate(args):
     work = args.root / "work" / f"{name}-accommodate"
     blobs = Blobs(clone)
     before, after, matched = Counter(), Counter(), {}
+    admitted = []
     for commit, places in replay_places(prefix):
         before[first_kind(classes, name, places)] += 1
+        defects = [p for p in places if (class_of(classes, name, *p) or {"kind": "?"})["kind"] == "a"]
+        kind = None
         parents = git(clone, "rev-list", "--parents", "-n", "1", commit).decode().split()[1:]
         parent = parents[0] if parents else EMPTY_TREE
         entries = changed_entries(clone, parent, commit)
@@ -986,6 +1001,7 @@ def accommodate(args):
                               "--no-textconv", parent, commit))
         status, out, _ = text_inspect(binary, ["--policy", str(policy), "--changed-lines", str(patch),
                                                "--format", "jsonl"], cwd=work)
+        still = []
         if status == 1:
             still = [place for doc in map(json.loads, out.splitlines()) for place in refused_places(doc)]
             kind = first_kind(classes, name, still)
@@ -994,11 +1010,31 @@ def accommodate(args):
                 print(f"still refused, {kind}: {commit} {sorted({p[0] for p in still})[:3]}")
         elif status != 0:
             raise SystemExit(f"{commit}: text-inspect exited {status}")
+        # A commit source refuses for a defect must stay refused for one under the file; the
+        # places listed are the defects source found in it. A refusal that kept only places on
+        # other lines (it keeps 64) leaves its changed lines undecided, so the lines the commit
+        # adds are checked again on their own, each file's as one text.
+        if defects and kind != "a":
+            added = added_lines(patch.read_bytes())
+            found = []
+            for path, text in added.items():
+                status, out, _ = text_inspect(binary, ["--policy", "source", "--stdin-filename", path,
+                                                       "--format", "jsonl", "-"], cwd=work, stdin=text)
+                found += [place for doc in map(json.loads, out.splitlines()) for place in refused_places(doc)]
+            if first_kind(classes, name, found) == "a":
+                admitted += [(commit, *d) for d in dict.fromkeys(defects)]
+            else:
+                print(f"no defect on the lines it adds, checked on their own: {commit}")
     counts = lambda kinds: ", ".join(f"{n} of kind {k}" for k, n in sorted(kinds.items())) or "none"
     summary = (f"Refused commits with `source`: {sum(before.values())} ({counts(before)}); with "
                f"[{policy.name}](../../../tools/repo-corpus/accommodations/{policy.name}): "
                f"{sum(after.values())} ({counts(after)}).")
     print(summary)
+    # An accommodation must never admit a defect.
+    for commit, path, rule, scalar in admitted:
+        print(f"defect no longer refused: {commit} {path} {rule} {scalar}")
+    if admitted:
+        raise SystemExit(f"{policy.name} admits {len(admitted)} defect(s) source refuses; narrow its path lines")
     shown = []
     # The negative witnesses, one per file planted.
     planted = set()
@@ -1027,9 +1063,12 @@ def accommodate(args):
             work.mkdir(parents=True)
             target = work / path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(text + line.encode())
-            added = text.count(b"\n") + 1
-            old = f"--- a/{path}" if text else "new file mode 100644\n--- /dev/null"
+            # What must pass is planted alone, so an old line the file refuses past the 64 places
+            # a refusal keeps cannot leave the check undecided.
+            base = text if expected else b""
+            target.write_bytes(base + line.encode())
+            added = base.count(b"\n") + 1
+            old = f"--- a/{path}" if base else "new file mode 100644\n--- /dev/null"
             diff = (f"diff --git a/{path} b/{path}\n{old}\n+++ b/{path}\n"
                     f"@@ -{added - 1},0 +{added} @@\n+{line}")
             patch = work.parent / f"{name}-accommodate.patch"
