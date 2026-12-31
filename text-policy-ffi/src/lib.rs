@@ -1356,6 +1356,19 @@ impl fmt::Display for ParseDiagnostic<'_> {
                 span.start,
                 span.end
             ),
+            // The library's message names the Rust route, which a binding lacks.
+            (PolicyStringErrorKind::InvalidSyntax { expected }, _)
+                if expected.contains("this is a short form") =>
+            {
+                write!(
+                    out,
+                    "expected a pinned tp1: string; this is a short form, which names no \
+                     edition: build the policy with Policy.build (tp_policy_builder_new in C) and \
+                     store its pinned string, or write the one text-inspect \
+                     --print-policy-string prints (bytes {}..{})",
+                    span.start, span.end
+                )
+            }
             _ => write!(out, "{}", self.error),
         }
     }
