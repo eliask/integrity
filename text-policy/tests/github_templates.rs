@@ -487,7 +487,11 @@ fn the_commit_hook_checks_the_staged_files_names_and_policy() {
     ] {
         assert!(log.contains(line), "{line}\n{log}");
     }
-    assert!(!log.contains("requirements met"), "{log}");
+    // Files that pass print nothing.
+    assert!(
+        !log.contains("clean.txt") && !log.contains(".gitattributes"),
+        "{log}"
+    );
     assert!(
         log.ends_with("text-inspect: checked 7 staged files; 4 did not pass\n"),
         "{log}"

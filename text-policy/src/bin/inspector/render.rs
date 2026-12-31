@@ -6273,27 +6273,28 @@ pub(super) fn name_refusal(policy: &Policy, name: &[u8]) -> Option<String> {
     }
     (!words.is_empty()).then(|| {
         format!(
-            "the file name holds {}, so its contents were not checked; rename the file, or give \
-             its path a line in .text-policy",
+            "the file name holds {}; rename the file, or give its path a line in .text-policy",
             words.join(", ")
         )
     })
 }
 
-/// The report of an input whose name its policy refuses: `PATH: refused under LABEL: the file
-/// name holds ...`, a JSON result with outcome `refuse` and the reason as `name_refused`, or a
-/// GitHub or SARIF error on the file.
+/// Add the refusal of an input's name to the report of its contents: before it, `PATH:
+/// LABEL: refused: the file name holds ...`, or a GitHub or SARIF error on the file; in JSON,
+/// a `name_refused` field, with the result's `outcome` and `exit` changed to `refused`'s when
+/// the contents passed (`refused`).
 pub(super) fn name_refused(
     out: &mut Output,
     args: &Args,
-    check: &super::Check,
     source: &Source<'_>,
     reason: &str,
+    refused: Option<&str>,
 ) {
+    let mut line = String::new();
     let _ = match args.format {
-        Format::Text => writeln!(out, "{}: {reason}", source.display),
+        Format::Text => writeln!(line, "{}: {reason}", source.display),
         Format::Github => diagnostic::line(
-            out,
+            &mut line,
             diagnostic::Style::Github,
             &source.display,
             args.github_severity("error"),
@@ -6301,26 +6302,45 @@ pub(super) fn name_refused(
             "file name",
             reason,
         ),
-        Format::Sarif => {
-            diagnostic::sarif_result(out, &source.display, "error", None, "file-name", reason)
-        }
+        Format::Sarif => diagnostic::sarif_result(
+            &mut line,
+            &source.display,
+            "error",
+            None,
+            "file-name",
+            reason,
+        ),
         Format::Json | Format::Jsonl => (|| {
-            write!(
-                out,
-                "{{\"schema\":{SCHEMA},\"operation\":\"{}\"",
-                check.operation()
-            )?;
-            if let Some(label) = check.label() {
-                out.write_str(",\"label\":")?;
-                records::string(out, label, true)?;
-            }
-            write!(out, ",\"edition\":\"{}\"", check.edition().id())?;
-            out.write_str(",\"outcome\":\"refuse\",\"exit\":1,\"name_refused\":")?;
-            records::string(out, reason, true)?;
-            write_paths(out, args, &source.paths())?;
-            out.write_str("}\n")
+            line.write_str(",\"name_refused\":")?;
+            records::string(&mut line, reason, true)
         })(),
     };
+    let text = &mut out.text;
+    if !args.format.json() {
+        text.insert_str(0, &line);
+        return;
+    }
+    // The result's own fields come first, so its first `"outcome"` and `"exit"` are the
+    // result's; the reason follows them.
+    let Some(at) = text.find("\"outcome\":\"") else {
+        return;
+    };
+    let Some(digits) = text
+        .get(at..)
+        .and_then(|rest| rest.find("\"exit\":"))
+        .map(|exit| at + exit + "\"exit\":".len())
+    else {
+        return;
+    };
+    let end = text
+        .get(digits..)
+        .and_then(|rest| rest.find(|c: char| !c.is_ascii_digit()))
+        .map_or(text.len(), |len| digits + len);
+    let fields = match refused {
+        Some(outcome) => format!("\"outcome\":\"{outcome}\",\"exit\":1{line}"),
+        None => format!("{}{line}", text.get(at..end).unwrap_or_default()),
+    };
+    text.replace_range(at..end, &fields);
 }
 
 /// With `--changed-lines`, why a file was checked on every line rather than on the lines the

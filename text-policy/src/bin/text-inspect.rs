@@ -347,9 +347,6 @@ enum Failure {
     Input(Problem),
     /// `--skip-binary` skipped this input, which is not text, for the reason given.
     Skipped(String),
-    /// The input's name is refused under its policy, for the reason given, so its contents
-    /// were not checked.
-    Name(String),
 }
 
 impl Failure {
@@ -358,7 +355,6 @@ impl Failure {
         match self {
             Self::Input(problem) => Self::Fatal(problem.into()),
             Self::Skipped(message) => Self::Fatal(CliError::io(message)),
-            Self::Name(message) => Self::Fatal(CliError::policy(message)),
             fatal @ Self::Fatal(_) => fatal,
         }
     }
@@ -6387,17 +6383,16 @@ fn run_one(
             };
             // A name is text a reviewer reads too: a new one is checked under the policy that
             // judges the file. A diff's file keeps an old name unjudged, as it does old lines.
-            if recipe.is_none()
+            // A check that writes the accepted text, like a cleaning, is about the text alone,
+            // and a refused input must write nothing.
+            let name = (recipe.is_none()
+                && args.writing == Writing::None
                 && !source.piped()
-                && source.changed.is_none_or(|file| file.new_name)
-                && let Some(why) = render::name_refusal(policy, source.name.as_encoded_bytes())
-            {
-                return Err(Failure::Name(format!(
-                    "{}: refused: {why}",
-                    render::shown_label(label)
-                )));
-            }
-            run_admission(
+                && source.changed.is_none_or(|file| file.new_name))
+            .then(|| render::name_refusal(policy, source.name.as_encoded_bytes()))
+            .flatten()
+            .map(|why| format!("{}: refused: {why}", render::shown_label(label)));
+            let mut checked = run_admission(
                 out,
                 args,
                 label,
@@ -6407,7 +6402,17 @@ fn run_one(
                 source,
                 stdout,
                 read_buf,
-            )
+            )?;
+            // The name's refusal is reported with the contents' report, and the input fails
+            // for it whatever the contents gave.
+            if let Some(why) = name {
+                let refused = (checked.status.exit() == 0).then(|| {
+                    checked.status = Status::Refuse;
+                    Status::Refuse.outcome_id()
+                });
+                render::name_refused(out, args, source, &why, refused);
+            }
+            Ok(checked)
         }
         Check::Target(direction, edition) => run_target(out, args, source, *direction, *edition),
     }?;
@@ -6707,28 +6712,6 @@ fn finalize_slot(
                 fatal: None,
             }
         }
-        Err(Failure::Name(reason)) => {
-            if !discard_report(args) {
-                out = render::Output::new(usize::MAX, args.format);
-                render::name_refused(&mut out, args, check, source, &reason);
-            }
-            SlotResult {
-                path,
-                listed,
-                source_name,
-                out,
-                outcome: "refuse",
-                exit: 1,
-                file_finding: false,
-                other: 0,
-                why: Some(reason),
-                repaired: false,
-                has_review_note: false,
-                missing_listed: false,
-                stderr_line: None,
-                fatal: None,
-            }
-        }
         Err(Failure::Input(problem)) => {
             if !discard_report(args) {
                 out = render::Output::new(usize::MAX, args.format);
@@ -6800,7 +6783,6 @@ fn emit_batch_slot_reuse(
         Failure::Fatal(error) => error,
         Failure::Input(problem) => problem.into(),
         Failure::Skipped(message) => CliError::io(message),
-        Failure::Name(message) => CliError::policy(message),
     };
     if let Some(err) = slot.fatal.take() {
         return Err(err);
@@ -6927,7 +6909,6 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
         Failure::Fatal(error) => error,
         Failure::Input(problem) => problem.into(),
         Failure::Skipped(message) => CliError::io(message),
-        Failure::Name(message) => CliError::policy(message),
     };
     let edition = check.edition();
     if envelope {
@@ -7742,7 +7723,6 @@ fn run(args: &Args, stdout: &mut Stdout) -> Result<u8, CliError> {
         Failure::Fatal(error) => error,
         Failure::Input(problem) => problem.into(),
         Failure::Skipped(message) => CliError::io(message),
-        Failure::Name(message) => CliError::policy(message),
     };
     if let Some(input) = output_onto_input(args, stdout) {
         let write = if args.writing == Writing::Stdout {

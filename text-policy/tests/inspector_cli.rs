@@ -3763,15 +3763,27 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
         ],
         b"\x01",
     );
+    let lines: Vec<&str> = text(&output).lines().collect();
+    assert_eq!(lines.len(), 3, "{}", shown(&output));
     assert_eq!(
-        text(&output),
+        lines[0],
         "::error file=evil\\u{001B}[31m%0A%3A%3Aerror%3A%3Ax,title=file name::Selected checks \
          (rejects controls): refused: the file name holds U+001B ESCAPE (controls), U+000A LINE \
-         FEED (LF) (controls), so its contents were not checked; rename the file, or give its \
-         path a line in .text-policy\n\
-         ::notice title=text-inspect::the name evil\\u{001B}[31m\\u{000A}::error::x holds \
+         FEED (LF) (controls); rename the file, or give its path a line in .text-policy"
+    );
+    assert!(
+        lines[1].starts_with(
+            "::error file=evil\\u{001B}[31m%0A%3A%3Aerror%3A%3Ax,line=1,col=1,title=controls::\
+             U+0001 START OF HEADING"
+        ),
+        "{}",
+        shown(&output)
+    );
+    assert_eq!(
+        lines[2],
+        "::notice title=text-inspect::the name evil\\u{001B}[31m\\u{000A}::error::x holds \
          characters that act or hide, so its annotations name it escaped and may not attach to the \
-         file\n"
+         file"
     );
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -9403,13 +9415,17 @@ fn changed_lines_refuse_a_file_that_is_not_the_diffs_result() {
 }
 
 /// A file's name is text a reviewer reads: a policy check refuses a name it refuses, in a
-/// list, on standard input named by --stdin-filename and for a file a diff adds, without
-/// checking the contents; a diff's file that keeps its name keeps it unjudged, as old lines are.
+/// list, on standard input named by --stdin-filename and for a file a diff adds, and still
+/// reports the contents under the same policy; the input fails for its name even when the
+/// contents pass. A diff's file that keeps its name keeps it unjudged, as old lines are.
 #[cfg(unix)]
 #[test]
 fn a_policy_check_refuses_a_name_it_refuses() {
     let name = "x\u{202E}txt.rs";
-    let dir = scratch("names", &[(name, b"clean\n"), ("ok.rs", b"clean\n")]);
+    let dir = scratch(
+        "names",
+        &[(name, "a\u{200B}b\n".as_bytes()), ("ok.rs", b"clean\n")],
+    );
     let list = format!("{name}\0ok.rs\0");
     let out = command()
         .current_dir(&dir)
@@ -9427,9 +9443,14 @@ fn a_policy_check_refuses_a_name_it_refuses() {
     assert!(
         text(&out).starts_with(
             "x\\u{202E}txt.rs: source: refused: the file name holds U+202E RIGHT-TO-LEFT \
-             OVERRIDE (bidi-controls), so its contents were not checked; rename the file, or \
-             give its path a line in .text-policy\n"
+             OVERRIDE (bidi-controls); rename the file, or give its path a line in .text-policy\n\
+             x\\u{202E}txt.rs: source: refused: 1 place\n"
         ),
+        "{}",
+        shown(&out)
+    );
+    assert!(
+        text(&out).contains("x\\u{202E}txt.rs:1:2: error[invisibles]: U+200B ZERO WIDTH SPACE\n"),
         "{}",
         shown(&out)
     );
@@ -9453,8 +9474,17 @@ fn a_policy_check_refuses_a_name_it_refuses() {
     assert_eq!(piped.status.code(), Some(1), "{}", shown(&piped));
     let doc = Json::parse(&piped.stdout);
     assert_eq!(doc.field("outcome").text(), "refuse");
+    assert_eq!(doc.field("exit").num(), 1);
     assert!(doc.field("name_refused").text().contains("U+202E"));
-    // A new file in a diff is judged by its name; a changed one keeps its old name.
+    assert!(
+        doc.field("policy")
+            .field("policy_string")
+            .text()
+            .starts_with("tp1:")
+    );
+    // A new file in a diff is judged by its name; a changed one keeps its old name. Both
+    // report the contents.
+    std::fs::write(dir.join(name), b"clean\n").unwrap();
     let added = format!(
         "diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n+++ b/{name}\n\
          @@ -0,0 +1 @@\n+clean\n"
@@ -9470,6 +9500,12 @@ fn a_policy_check_refuses_a_name_it_refuses() {
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(code), "{}", shown(&out));
+        assert_eq!(
+            text(&out).contains("the file name holds"),
+            code == 1,
+            "{}",
+            shown(&out)
+        );
     }
     let _ = std::fs::remove_dir_all(dir);
 }
