@@ -127,6 +127,13 @@ Snapshot tests of terminal programs store their output, and in two large project
 - **See it:** `printf 'ok \033]0;owned\007 done\n' | text-inspect target terminal-output -` prints `warning[title]: Changes the terminal window's title when it reaches a terminal.` `printf 'ok \033]0;owned\007 done\n' | cat -v` shows the sequence as `^[]0;owned^G`.
 - **Do:** view such files with `cat -v` or `less`, and give their paths a `skip` line in the repository's `.text-policy`. [Output-side interpretation](failure-classes.md#output-side-interpretation); [Accommodate what an existing repository holds](../text-policy/docs/recipes.md#accommodate-what-an-existing-repository-holds)
 
+### One embedding reorders code as an isolate does
+
+The Trojan Source paper's early return puts U+2067 RIGHT-TO-LEFT ISOLATE inside a docstring, and defenses that refuse overrides and isolates often let embeddings through as the older, harmless-looking kind. At the end of a line an embedding does the same: with U+202B RIGHT-TO-LEFT EMBEDDING in place of U+2067, `''' then \u{202B}''' ;return` displays as `''' then return; '''`, and `x = \u{202B}1 - 2\u{202C};` displays as `x = 2 - 1;`, because digits inside a right-to-left embedding take its direction.
+
+- **See it:** reorder either line with a Unicode Bidirectional Algorithm implementation, such as the `unicode-bidi` 0.3.18 crate's `BidiInfo::reorder_line`; `printf 'x = \u202B1 - 2\u202C;\n' | text-inspect --policy source -` refuses it under `direction-embeddings`. [Trojan Source, section 4.1](https://arxiv.org/abs/2111.00169) · [UAX #9, explicit directional embeddings](https://www.unicode.org/reports/tr9/tr9-52.html#Explicit_Directional_Embeddings)
+- **Do:** refuse embeddings in code as you refuse overrides and isolates; admit them only in old translation catalogues that already hold them.
+
 ### U+2028 ends a line in JavaScript source
 
 JavaScript counts U+2028 LINE SEPARATOR and U+2029 PARAGRAPH SEPARATOR as line terminators, so one inside a `//` comment ends the comment, and the rest of that visual line runs as code. Editors and review tools that do not break the line there show it as part of the comment.

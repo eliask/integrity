@@ -451,7 +451,7 @@ FEATURES = (
     "exempt/invisibles/joining-form-zwj", "exempt/invisibles/emoji-sequence",
     "exempt/invisibles/registered-variation", "exempt/invisibles/word-break-zwsp",
     "prop/Join_Control", "prop/Variation_Selector", "prop/gc/Mn", "prop/gc/Mc",
-    "prop/gc/Me", "rule/direction-marks", "rule/bidi-controls", "rule/invisibles",
+    "prop/gc/Me", "rule/direction-marks", "rule/direction-overrides", "rule/invisibles",
     "rule/non-nfc", "rule/detached-marks", "rule/excessive-marks",
     "rule/mixed-script-words", "rule/emoji", "rule/tag-payloads",
     "rule/styled-alphanumerics", "rule/width-forms", "rule/space-variants",
@@ -940,13 +940,19 @@ def tables(args):
     print("\n\n".join(generated.values()))
 
 
+# What accommodate plants under each path line: the Trojan Source override, which every line
+# must refuse; under a policy line also an isolate, which it must refuse, and, where the line
+# permits direction-embeddings, an embedding, which it must pass.
 PLANTED = "planted \u202egpj.exe\n"
+PLANTED_ISOLATE = "planted \u2067isolated\u2069\n"
+PLANTED_EMBEDDING = "planted \u202bembedded\u202c\n"
 
 
 def accommodate(args):
     """Replay each commit the run refused under a repository's .text-policy, then plant a
     right-to-left override under each of its path lines: on a new line of a file a policy line
-    matches, or in a new file beside the files a skip line names."""
+    matches, or in a new file beside the files a skip line names. Under a policy line it also
+    plants an isolate, and an embedding where the line permits direction-embeddings."""
     from collections import Counter
     with open(args.sources, "rb") as file:
         sources = tomllib.load(file)
@@ -1001,34 +1007,44 @@ def accommodate(args):
             print(f"no refused commit touched {pattern}; nothing to plant")
             continue
         commit, sha, path = matched[pattern]
-        if work.exists():
-            shutil.rmtree(work)
-        work.mkdir(parents=True)
         if value == "skip":
             path = f"{path.rsplit('/', 1)[0]}/planted.txt" if "/" in path else "planted.txt"
             text = b""
+            plants = [(PLANTED, 1)]
         else:
             text = blobs.get(sha) or b""
             if text and not text.endswith(b"\n"):
                 text += b"\n"
+            plants = [(PLANTED, 1), (PLANTED_ISOLATE, 1)]
+            if "direction-embeddings@1=" not in value:
+                plants.append((PLANTED_EMBEDDING, 0))
         if path in planted:
             continue
         planted.add(path)
-        target = work / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(text + PLANTED.encode())
-        added = text.count(b"\n") + 1
-        old = f"--- a/{path}" if text else "new file mode 100644\n--- /dev/null"
-        diff = (f"diff --git a/{path} b/{path}\n{old}\n+++ b/{path}\n"
-                f"@@ -{added - 1},0 +{added} @@\n+{PLANTED}")
-        patch = work.parent / f"{name}-accommodate.patch"
-        patch.write_text(diff)
-        shutil.copy(policy, work / ".text-policy")
-        status, out, _ = text_inspect(binary, ["--policy", ".text-policy", "--changed-lines", str(patch)], cwd=work)
-        # The verdict and each refused place; the report's next steps are the same every time.
-        kept = [line for line in out.decode("utf-8", "backslashreplace").splitlines()
-                if line.startswith(path) and ("error[" in line or ": refused" in line or "not checked" in line)]
-        shown += [f"$ # planted under {pattern}", *kept, f"exit {status}"]
+        for line, expected in plants:
+            if work.exists():
+                shutil.rmtree(work)
+            work.mkdir(parents=True)
+            target = work / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(text + line.encode())
+            added = text.count(b"\n") + 1
+            old = f"--- a/{path}" if text else "new file mode 100644\n--- /dev/null"
+            diff = (f"diff --git a/{path} b/{path}\n{old}\n+++ b/{path}\n"
+                    f"@@ -{added - 1},0 +{added} @@\n+{line}")
+            patch = work.parent / f"{name}-accommodate.patch"
+            patch.write_text(diff)
+            shutil.copy(policy, work / ".text-policy")
+            status, out, _ = text_inspect(binary, ["--policy", ".text-policy", "--changed-lines", str(patch)],
+                                          cwd=work)
+            if status != expected:
+                raise SystemExit(f"planted {line!r} under {pattern}: exit {status}, expected {expected}")
+            # The verdict and each refused place; the report's next steps are the same every time.
+            kept = [out_line for out_line in out.decode("utf-8", "backslashreplace").splitlines()
+                    if out_line.startswith(path)
+                    and ("error[" in out_line or ": refused" in out_line or "not checked" in out_line
+                         or "nothing refused" in out_line or "requirements met" in out_line)]
+            shown += [f"$ # planted under {pattern}: {ascii(line.strip())[1:-1]}", *kept, f"exit {status}"]
     print("\n".join(shown))
     if args.page:
         block = f"{summary}\n\n```text\n" + "\n".join(shown) + "\n```"

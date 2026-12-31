@@ -1396,7 +1396,7 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
             let at = settings_colon(text).unwrap_or_default();
             format!(
                 "invalid {what}: settings are joined by commas, not colons, but a colon joins two \
-                 at byte {at}; write prose:any:emoji=reject,bidi-controls=reject"
+                 at byte {at}; write prose:any:emoji=reject,direction-overrides=reject"
             )
         }
         // A second repertoire section, as `prose:latin-text:greek-text`.
@@ -1433,7 +1433,7 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
             format!(
                 "invalid {what}: {kind} {}; a short form is PRESET:REPERTOIRE:SETTINGS in that \
                  order, with packs joined by + and settings by commas, as in \
-                 prose:latin-text:emoji=reject,bidi-controls=reject",
+                 prose:latin-text:emoji=reject,direction-overrides=reject",
                 at(token)
             )
         }

@@ -233,7 +233,10 @@ fn record_and_cap_problems_have_distinct_exit_status() {
     let result = Json::parse(&output.stdout);
     assert_eq!(result.field("outcome").text(), "complete");
     assert_eq!(
-        result.field("counts").field("rule/bidi-controls@1").num(),
+        result
+            .field("counts")
+            .field("rule/direction-overrides@1")
+            .num(),
         1
     );
     let output = pipe(&["facts", "-"], b"a\xFFb");
@@ -298,7 +301,7 @@ fn manifest_names_the_vocabulary_its_digest_covers() {
         .map(|f| f.field("id").text())
         .filter(|id| id.starts_with("rule/"))
         .collect();
-    assert_eq!(rules.len(), 35);
+    assert_eq!(rules.len(), 37);
     let result = pipe(&["facts", "-"], b"x");
     let digest = Json::parse(&result.stdout)
         .field("feature_digest")

@@ -518,7 +518,7 @@ fn pathological_inputs() -> Vec<(&'static str, String)> {
         \u{0000}\u{0007}\u{000B}\u{001B}[31mhi\u{001B}[0m\u{007F}\u{0085}   ";
     cases.push(("arabic-latin-controls-ws", misc.to_owned()));
 
-    // Source controls, bidi controls, styled alphanumerics, width variants, soft hyphens.
+    // Source controls, direction controls, styled alphanumerics, width variants, soft hyphens.
     let stateless = "a\u{00AD}b \u{202E}rtl\u{202C} \u{2066}iso\u{2069} \u{200E}x\u{200F} \
         \u{1D400}\u{1D41A} \u{FF41}\u{FF42} \u{FB01} \u{E000} \u{0378} \u{0001}\u{0008}";
     cases.push(("stateless-mix", stateless.to_owned()));

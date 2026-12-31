@@ -726,7 +726,7 @@ export function createDebuggerSession(options = {}) {
       }
       if (disposed) return;
 
-      // A host names presets and rules by family (`prose`, `bidi-controls`); the session keeps
+      // A host names presets and rules by family (`prose`, `direction-overrides`); the session keeps
       // the catalogue's exact IDs from here on.
       const fieldId = resolveCatalogueId(capabilities.catalogue.presets, baseFieldId);
       const ruleOverrides = Object.fromEntries(

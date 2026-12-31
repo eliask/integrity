@@ -248,12 +248,12 @@ def self_test() -> None:
 
     text = "a\u202eb"
     agreeing = {
-        "text-inspect": {"outcome": "refuse", "unit": "bytes", "violations": [{"subject": "bidi-controls", "spans": [[1, 4]]}]},
-        "Python": {"outcome": "refuse", "unit": "code_points", "violations": [{"subject": "bidi-controls", "spans": [[1, 2]]}]},
-        "JavaScript": {"outcome": "refuse", "unit": "utf16_units", "violations": [{"subject": "bidi-controls", "spans": [[1, 2]]}]},
-        "debugger": {"outcome": "refuse", "unit": "utf16_units", "violations": [{"subject": "bidi-controls", "spans": [[1, 2]]}]},
+        "text-inspect": {"outcome": "refuse", "unit": "bytes", "violations": [{"subject": "direction-overrides", "spans": [[1, 4]]}]},
+        "Python": {"outcome": "refuse", "unit": "code_points", "violations": [{"subject": "direction-overrides", "spans": [[1, 2]]}]},
+        "JavaScript": {"outcome": "refuse", "unit": "utf16_units", "violations": [{"subject": "direction-overrides", "spans": [[1, 2]]}]},
+        "debugger": {"outcome": "refuse", "unit": "utf16_units", "violations": [{"subject": "direction-overrides", "spans": [[1, 2]]}]},
     }
-    if errs := compare_case("bidi", text, "prose", "refuse:bidi-controls", agreeing):
+    if errs := compare_case("bidi", text, "prose", "refuse:direction-overrides", agreeing):
         raise SystemExit(f"self-test: agreeing refusal failed: {errs!r}")
 
     wrong_outcome = {
@@ -261,8 +261,8 @@ def self_test() -> None:
         "JavaScript": {"outcome": "pass", "unit": "utf16_units", "surviving_unit": "utf16_units", "accepted": text.encode("utf-8").hex(), "signature": False, "repairs": []},
     }
     require_failure(
-        compare_case("bidi", text, "prose", "refuse:bidi-controls", wrong_outcome),
-        "gives pass, reviewed refuse:bidi-controls",
+        compare_case("bidi", text, "prose", "refuse:direction-overrides", wrong_outcome),
+        "gives pass, reviewed refuse:direction-overrides",
         "wrong client outcome",
     )
 
@@ -271,17 +271,17 @@ def self_test() -> None:
         "JavaScript (SIMD)": {"outcome": "pass", "unit": "utf16_units", "surviving_unit": "utf16_units", "accepted": text.encode("utf-8").hex(), "signature": False, "repairs": []},
     }
     require_failure(
-        compare_case("bidi", text, "prose", "refuse:bidi-controls", simd_differs),
+        compare_case("bidi", text, "prose", "refuse:direction-overrides", simd_differs),
         "JavaScript (SIMD) gives pass",
         "SIMD module disagrees",
     )
 
     wrong_span = {
         **agreeing,
-        "Python": {"outcome": "refuse", "unit": "code_points", "violations": [{"subject": "bidi-controls", "spans": [[0, 1]]}]},
+        "Python": {"outcome": "refuse", "unit": "code_points", "violations": [{"subject": "direction-overrides", "spans": [[0, 1]]}]},
     }
     require_failure(
-        compare_case("bidi", text, "prose", "refuse:bidi-controls", wrong_span),
+        compare_case("bidi", text, "prose", "refuse:direction-overrides", wrong_span),
         "locates",
         "shifted violation span",
     )

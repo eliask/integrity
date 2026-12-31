@@ -87,7 +87,7 @@ fn run_five_traps(profile: &Policy) -> Result<(), Box<dyn Error>> {
         &options,
         "[2] Bidi spoofing",
         "pay\u{202E}txt",
-        RuleId::BIDI_CONTROLS,
+        RuleId::DIRECTION_OVERRIDES,
     )?;
 
     // Trap 3: Mixed-script homograph ('а' is Cyrillic U+0430)
@@ -148,7 +148,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Verify all expected guard rules are active in this pinned policy.
     for required in [
         RuleId::TAG_PAYLOADS,
-        RuleId::BIDI_CONTROLS,
+        RuleId::DIRECTION_OVERRIDES,
         RuleId::MIXED_SCRIPT_WORDS,
         RuleId::PASTE_DEBRIS,
         RuleId::CR,

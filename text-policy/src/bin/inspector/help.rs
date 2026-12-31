@@ -299,7 +299,8 @@ The headline names the most serious finding, and the next line says what it can 
 words; --detail lists every finding with the terminal terms. Exit 1 when anything was found.
 To make what a target finds inert as the text streams past, filter it (text-inspect help
 filter). To refuse literal direction controls in source code, check it against a policy: the
-source preset (--policy source), or --reject bidi-controls for direction controls alone.
+source preset (--policy source), or for direction controls alone --reject direction-overrides
+--reject direction-isolates --reject direction-embeddings.
 
 Examples:
   text-inspect target terminal-output app.log

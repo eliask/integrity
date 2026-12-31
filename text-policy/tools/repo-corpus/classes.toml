@@ -72,7 +72,7 @@ members = ["keymanapp_keyboards"]
 id = "embeddings-in-translations"
 kind = "c"
 what = "Embeddings in translations"
-rules = ["bidi-controls", "invisibles"]
+rules = ["direction-embeddings"]
 chars = ["U+202A", "U+202B", "U+202C"]
 
 [[class]]
@@ -124,7 +124,8 @@ rules = ["replacement-characters", "private-use"]
 id = "hidden-characters"
 kind = "a"
 what = "Hidden characters with no role"
-rules = ["invisibles", "source-controls", "bidi-controls", "direction-marks", "soft-hyphens",
+rules = ["invisibles", "source-controls", "direction-overrides", "direction-isolates",
+         "direction-embeddings", "direction-marks", "soft-hyphens",
          "word-joiners", "ideographic-space", "nonstandard-separators", "object-replacements",
          "blank-substitutes", "tag-payloads", "controls-except-tab-lf", "paste-debris",
          "line-end-whitespace"]

@@ -1306,13 +1306,13 @@ mod tests {
             "a,b:c%.txt",
             "warning",
             Some(Position { line: 2, column: 3 }),
-            "bidi-controls",
+            "direction-overrides",
             "50% done\nnext",
         )
         .unwrap();
         assert_eq!(
             out,
-            "::warning file=a%2Cb%3Ac%25.txt,line=2,col=3,title=bidi-controls::50%25 done%0Anext\n"
+            "::warning file=a%2Cb%3Ac%25.txt,line=2,col=3,title=direction-overrides::50%25 done%0Anext\n"
         );
     }
 

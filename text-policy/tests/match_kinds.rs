@@ -43,7 +43,9 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
         &["tag_payload"],
     ),
     ("any:emoji=reject", "a\u{2764}\u{FE0F}", &["emoji"]),
-    ("any:bidi-controls=reject", "a\u{202E}b", &["scalar"]),
+    ("any:direction-overrides=reject", "a\u{202E}b", &["scalar"]),
+    ("any:direction-isolates=reject", "a\u{2067}b", &["scalar"]),
+    ("any:direction-embeddings=reject", "a\u{202B}b", &["scalar"]),
     ("any:direction-marks=reject", "a\u{200F}b", &["scalar"]),
     ("any:invisibles=reject", "a\u{2064}b", &["scalar"]),
     (
@@ -80,11 +82,6 @@ const WITNESSES: &[(&str, &str, &[&str])] = &[
         "any:invisibles=reject",
         "\u{0DB6}\u{0DDC}\u{200C}\u{0DC4}",
         &["sinhala_vowel_sign_non_joiner"],
-    ),
-    (
-        "any:invisibles=reject",
-        "a\u{0301}\u{E0061}",
-        &["tag_payload"],
     ),
     ("any:controls=reject", "a\tb", &["scalar"]),
     ("any:controls-except-tab-lf=reject", "a\rb", &["scalar"]),

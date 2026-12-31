@@ -389,20 +389,11 @@ impl Wanted {
                         push(&mut self.removed, c);
                     }
                 }
-                RuleId::BIDI_CONTROLS => push(&mut self.named, "direction-controls"),
+                RuleId::DIRECTION_OVERRIDES
+                | RuleId::DIRECTION_ISOLATES
+                | RuleId::DIRECTION_EMBEDDINGS => push(&mut self.named, "direction-controls"),
                 RuleId::DIRECTION_MARKS => self.marks = true,
                 RuleId::TAG_PAYLOADS => push(&mut self.named, "invalid-tags"),
-                RuleId::INVISIBLES if matches!(kind, MatchKind::TagPayload) => {
-                    push(&mut self.named, "invalid-tags");
-                }
-                // A direction control is invisible too; the direction-control selector removes it.
-                RuleId::INVISIBLES
-                    if scalar.is_some_and(
-                        |c| matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'),
-                    ) =>
-                {
-                    push(&mut self.named, "direction-controls");
-                }
                 RuleId::INVISIBLES => push(&mut self.named, "unexpected-invisibles"),
                 RuleId::NONSTANDARD_SEPARATORS => match scalar {
                     Some(c @ ('\u{2028}' | '\u{2029}' | '\u{0085}')) => {

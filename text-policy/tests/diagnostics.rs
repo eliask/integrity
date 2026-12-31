@@ -113,20 +113,22 @@ fn an_ingress_refusal_leaves_every_check_of_the_policy_unrun() {
 
 #[test]
 fn locations_shared_by_two_rules_count_once() {
+    // A control at the end of a line breaks a control rule and the line-end rule.
     let policy = PolicyBuilder::new(edition())
-        .preset(PresetId::PROSE)
+        .action(RuleId::CONTROLS_EXCEPT_LF, Action::Reject)
+        .action(RuleId::LINE_END_WHITESPACE, Action::Reject)
         .build()
         .unwrap();
-    let refused = refuse(&policy, &"\u{202E}".repeat(500));
+    let refused = refuse(&policy, &"a\t\n".repeat(500));
     assert_eq!(refused.total(), 1000);
     assert!(refused.is_truncated());
     let findings = refused.findings(policy.edition());
-    // 64 kept violations, two per override.
+    // 64 kept violations, two per tab.
     assert_eq!(findings.len(), 32);
     assert!(findings.is_truncated());
     for finding in findings.iter() {
         let ids: Vec<_> = finding.reasons().map(catalogue::reason_id).collect();
-        assert_eq!(ids, ["bidi-controls@1", "invisibles@1"]);
+        assert_eq!(ids, ["controls-except-lf@1", "line-end-whitespace@1"]);
         assert_eq!(finding.secondary().count(), 1);
     }
 }
@@ -201,7 +203,7 @@ fn the_catalogue_json_lists_every_entry() {
         "\"checks\":[{\"explanation\":",
         "\"editions\":[{\"digest\":",
         "\"id\":\"latin-text@1\"",
-        "\"rules\":{\"bidi-controls@1\":\"reject\"",
+        "\"rules\":{\"controls-except-tab-lf@1\":\"reject\"",
         "\"id\":\"limit:max\"",
         "\"class\":1,\"explanation\":",
         "{\"can_repair\":false,\"content_label\":\"Hidden tag text\"",
@@ -214,7 +216,7 @@ fn the_catalogue_json_lists_every_entry() {
 #[test]
 fn a_policy_without_repairs_sizes_output_from_the_decoded_input() {
     let rejecting = PolicyBuilder::new(edition())
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .build()
         .unwrap();
     let options = rejecting.options_for_input(4096);
@@ -271,14 +273,10 @@ fn the_design_guide_example_runs() {
     assert_eq!(finding.location(), Location::Exact(2..5));
     assert_eq!(finding.name().as_deref(), Some("RIGHT-TO-LEFT OVERRIDE"));
     let explanation = finding.explanation().unwrap();
-    assert!(
-        explanation
-            .next_step
-            .starts_with("Remove the direction control:")
-    );
+    assert!(explanation.next_step.starts_with("Remove the override:"));
     assert_eq!(
         format!("Your name {}.", explanation.found),
-        "Your name contains a direction control."
+        "Your name contains a direction override."
     );
     assert!(refused.checks_not_run(&name).contains(Check::Limits));
     assert!(

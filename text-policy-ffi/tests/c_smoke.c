@@ -523,7 +523,7 @@ int main(void) {
     const uint8_t *ps_ptr = NULL;
     size_t ps_len = 0;
     check(tp_policy_string(policy, &ps_ptr, &ps_len) == TP_STATUS_OK, "policy string ok");
-    const char *ps_prefix = "tp1:u18.0r1:any:bidi-controls@1=reject,bom=strip,";
+    const char *ps_prefix = "tp1:u18.0r1:any:direction-overrides@1=reject,bom=strip,";
     check(ps_len > strlen(ps_prefix) + 17, "policy string length");
     check(memcmp(ps_ptr, ps_prefix, strlen(ps_prefix)) == 0, "policy string prefix");
     check(ps_ptr[ps_len - 17] == ':', "checksum section");
@@ -689,11 +689,11 @@ int main(void) {
               "check a refusal");
         const char *refused = "{\"accepted\":false,\"changes\":[],\"checks_not_run\":[\"normalization\"],"
                               "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\","
-                              "\"offset_unit\":\"bytes\"},\"messages\":[{\"id\":\"bidi-controls@1\",\"next_step\":\"Remove the direction "
+                              "\"offset_unit\":\"bytes\"},\"messages\":[{\"id\":\"direction-overrides@1\",\"next_step\":\"Remove the direction "
                               "control: in code it can make the code read differently from how it runs, "
                               "and right-to-left text displays correctly without it. If it is meant in code or data, write it "
                               "as an escape of its code point, or name it, so readers see it.\",\"span\":[1,4],"
-                              "\"text\":\"contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'a'\"}],"
+                              "\"text\":\"contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'a'\"}],"
                               "\"text\":null}";
         check(check_len == strlen(refused) && memcmp(check_buf, refused, check_len) == 0, "check refusal JSON");
         check(x->check_bytes(policy, TP_ENCODING_UTF8, TP_STR("ok \n"), &options, (uint8_t *)check_buf,

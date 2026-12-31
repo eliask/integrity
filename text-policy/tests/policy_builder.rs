@@ -186,7 +186,7 @@ fn independent_settings_commute_and_rules_list_in_id_order() {
     let first = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::CONTROLS, Action::Reject)
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .action(RuleId::NON_NFC, Action::Repair)
         .limit(Unit::Bytes, bytes_96)
         .limit(Unit::Graphemes, graphemes_1)
@@ -196,7 +196,7 @@ fn independent_settings_commute_and_rules_list_in_id_order() {
         .limit(Unit::Graphemes, graphemes_1)
         .action(RuleId::NON_NFC, Action::Repair)
         .limit(Unit::Bytes, bytes_96)
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .action(RuleId::CONTROLS, Action::Reject)
         .repertoire(Repertoire::unrestricted())
         .build()
@@ -209,8 +209,8 @@ fn independent_settings_commute_and_rules_list_in_id_order() {
     assert_eq!(
         first.rules().collect::<Vec<_>>(),
         [
-            (RuleId::BIDI_CONTROLS, Action::Reject),
             (RuleId::CONTROLS, Action::Reject),
+            (RuleId::DIRECTION_OVERRIDES, Action::Reject),
             (RuleId::NON_NFC, Action::Repair),
         ]
     );
@@ -235,8 +235,8 @@ fn an_action_replaces_one_rule_and_the_label_follows_the_rule_map() {
         .into_builder()
         .action(RuleId::CR, Action::Permit)
         .action(RuleId::CR, Action::Repair)
-        .action(RuleId::BIDI_CONTROLS, Action::Permit)
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Permit)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .bom(BomMode::StripEncodedSignature)
         .limit(Unit::Graphemes, graphemes_1_100)
         .build()
@@ -709,7 +709,7 @@ fn parsed_pinned_strings_evaluate_like_the_built_policies() {
         .unwrap();
     let custom = PolicyBuilder::new(ED)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .action(RuleId::CONTROLS, Action::Reject)
         .action(RuleId::NON_NFC, Action::Repair)
         .limit(

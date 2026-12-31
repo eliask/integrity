@@ -84,27 +84,27 @@
       },
       "checksum-after-truncated-settings": {
         "error": "ChecksumMismatch",
-        "string": "tp1:u18.0r1:any:bidi-controls@1=reject,bytes=..96,graphemes=1..40,scalars=1..:43336999cf69d31e"
+        "string": "tp1:u18.0r1:any:blank@1=reject,bytes=..96,graphemes=1..40,scalars=1..:e084708001a05b9f"
       },
       "checksum-changed": {
         "error": "ChecksumMismatch",
-        "string": "tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:0eb7674875f27b0e"
+        "string": "tp1:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:53dda1b73f33f7be"
       },
       "checksum-missing": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject"
+        "string": "tp1:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject"
       },
       "checksum-of-other-body": {
         "error": "ChecksumMismatch",
-        "string": "tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:962255ecf328e49a"
+        "string": "tp1:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:51ec8494221b4a59"
       },
       "checksum-too-short": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:0eb7674875f27b0"
+        "string": "tp1:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:53dda1b73f33f7b"
       },
       "checksum-uppercase": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:0EB7674875F27B06"
+        "string": "tp1:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:53DDA1B73F33F7BF"
       },
       "conflicting-limits": {
         "error": "ConflictingLimits",
@@ -128,7 +128,7 @@
       },
       "duplicate-rule": {
         "error": "Duplicate",
-        "string": "tp1:u18.0r1:any:bidi-controls@1=reject,bidi-controls@1=reject:7dde4c445d27f960"
+        "string": "tp1:u18.0r1:any:direction-overrides@1=reject,direction-overrides@1=reject:063e391b93ad0765"
       },
       "duplicate-rule-family": {
         "error": "Duplicate",
@@ -204,7 +204,7 @@
       },
       "leading-zero": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0r1:greek-text@1+latin-text@1:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=..080,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:b0e3a1421b5878cb"
+        "string": "tp1:u18.0r1:greek-text@1+latin-text@1:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,graphemes=..080,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:896aff8ee919ea3b"
       },
       "leading-zero-version-rule": {
         "error": "InvalidSyntax",
@@ -220,11 +220,11 @@
       },
       "pack-order": {
         "error": "Noncanonical",
-        "string": "tp1:u18.0r1:latin-text@1+greek-text@1:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:4d995ae629ad4a81"
+        "string": "tp1:u18.0r1:latin-text@1+greek-text@1:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:5836e23ae76612d5"
       },
       "percent-encoded": {
         "error": "InvalidSyntax",
-        "string": "tp1%3Au18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:0eb7674875f27b06"
+        "string": "tp1%3Au18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:53dda1b73f33f7bf"
       },
       "permit": {
         "error": "InvalidSyntax",
@@ -232,7 +232,7 @@
       },
       "plus-decoded-as-space": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0r1:greek-text@1 latin-text@1:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:962255ecf328e49a"
+        "string": "tp1:u18.0r1:greek-text@1 latin-text@1:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:51ec8494221b4a59"
       },
       "preset-section": {
         "error": "InvalidSyntax",
@@ -352,7 +352,7 @@
       },
       "setting-order": {
         "error": "Noncanonical",
-        "string": "tp1:u18.0r1:any:bytes=..96,bidi-controls@1=reject,graphemes=1..40,scalars=1..,utf16=2..50:7ee57f83bf87b913"
+        "string": "tp1:u18.0r1:any:bytes=..96,blank@1=reject,graphemes=1..40,scalars=1..,utf16=2..50:6a82004314f28b84"
       },
       "short-form": {
         "error": "InvalidSyntax",
@@ -364,15 +364,15 @@
       },
       "short-form-with-checksum": {
         "error": "InvalidSyntax",
-        "string": "prose:latin-text:0eb7674875f27b06"
+        "string": "prose:latin-text:53dda1b73f33f7bf"
       },
       "trailing-newline": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:0eb7674875f27b06\n"
+        "string": "tp1:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:53dda1b73f33f7bf\n"
       },
       "trailing-space": {
         "error": "InvalidSyntax",
-        "string": "tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:0eb7674875f27b06 "
+        "string": "tp1:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:53dda1b73f33f7bf "
       },
       "unknown-edition-edited": {
         "error": "ChecksumMismatch",
@@ -392,7 +392,7 @@
       },
       "unsupported-version": {
         "error": "UnsupportedVersion",
-        "string": "tp2:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:0eb7674875f27b06"
+        "string": "tp2:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:53dda1b73f33f7bf"
       },
       "unsupported-version-other-bytes": {
         "error": "UnsupportedVersion",
@@ -400,7 +400,7 @@
       },
       "uppercase-marker": {
         "error": "InvalidSyntax",
-        "string": "TP1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:0eb7674875f27b06"
+        "string": "TP1:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:53dda1b73f33f7bf"
       },
       "zero-version-rule": {
         "error": "InvalidSyntax",
@@ -412,9 +412,9 @@
         "pinned": "tp1:u18.0r1:any:b921ef82f5c87359",
         "short": "any"
       },
-      "any:emoji=reject,bidi-controls=reject": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,emoji@1=reject:61bece3557487e7e",
-        "short": "any:emoji=reject,bidi-controls=reject"
+      "any:emoji=reject,direction-overrides=reject": {
+        "pinned": "tp1:u18.0r1:any:direction-overrides@1=reject,emoji@1=reject:62a18bf1450ee5dc",
+        "short": "any:emoji=reject,direction-overrides=reject"
       },
       "any:emoji@1=reject": {
         "pinned": "tp1:u18.0r1:any:emoji@1=reject:75465627b127970f",
@@ -433,35 +433,35 @@
         "short": "east-asian-text+latin-text:bytes=0..,emoji=reject"
       },
       "label:any": {
-        "pinned": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:349d41ff3bf05509",
+        "pinned": "tp1:u18.0r1:any:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:bb3d5d19fe6f0ae1",
         "short": "label:any"
       },
       "label:any:bom=strip,outer-whitespace=permit": {
-        "pinned": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,bom=strip,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:75c419a69480f8cb",
+        "pinned": "tp1:u18.0r1:any:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,bom=strip,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:6d68b38bba7b2ac8",
         "short": "label:any:bom=strip,outer-whitespace=permit"
       },
       "label:any:outer-whitespace=permit,bom=strip": {
-        "pinned": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,bom=strip,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:75c419a69480f8cb",
+        "pinned": "tp1:u18.0r1:any:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,bom=strip,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:6d68b38bba7b2ac8",
         "short": "label:any:outer-whitespace=permit,bom=strip"
       },
       "label:east-asian-text+latin-text+u2160..u216f+u2460..u2473+u25cb:styled-alphanumerics=permit": {
-        "pinned": "tp1:u18.0r1:east-asian-text@1+latin-text@1+u2160..u216f+u2460..u2473+u25cb:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:85482dd5d643bef2",
+        "pinned": "tp1:u18.0r1:east-asian-text@1+latin-text@1+u2160..u216f+u2460..u2473+u25cb:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:08e11099abfbf2e6",
         "short": "label:east-asian-text+latin-text+u2160..u216f+u2460..u2473+u25cb:styled-alphanumerics=permit"
       },
       "label:greek-text+latin-text:graphemes=..80": {
-        "pinned": "tp1:u18.0r1:greek-text@1+latin-text@1:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:962255ecf328e49a",
+        "pinned": "tp1:u18.0r1:greek-text@1+latin-text@1:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:51ec8494221b4a59",
         "short": "label:greek-text+latin-text:graphemes=..80"
       },
       "label:latin-text+greek-text": {
-        "pinned": "tp1:u18.0r1:greek-text@1+latin-text@1:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:9e20007ccd1fc3d2",
+        "pinned": "tp1:u18.0r1:greek-text@1+latin-text@1:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:5a2166da921f09dd",
         "short": "label:latin-text+greek-text"
       },
       "label:latin-text+u00b2..u00b3+u00b9:styled-alphanumerics=permit": {
-        "pinned": "tp1:u18.0r1:latin-text@1+u00b2..u00b3+u00b9:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:4e17fd2f67d03919",
+        "pinned": "tp1:u18.0r1:latin-text@1+u00b2..u00b3+u00b9:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:d450e566d4362538",
         "short": "label:latin-text+u00b2..u00b3+u00b9:styled-alphanumerics=permit"
       },
       "label:latin-text@1": {
-        "pinned": "tp1:u18.0r1:latin-text@1:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:8bc8b64387bcfb6b",
+        "pinned": "tp1:u18.0r1:latin-text@1:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:a6737fd2d87809f7",
         "short": "label:latin-text@1"
       },
       "latin-text": {
@@ -477,63 +477,63 @@
         "short": "latin-text@1"
       },
       "prose": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:6babce6e23b24eac",
+        "pinned": "tp1:u18.0r1:any:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:27213870038cf134",
         "short": "prose"
       },
       "prose:any": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:6babce6e23b24eac",
+        "pinned": "tp1:u18.0r1:any:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:27213870038cf134",
         "short": "prose:any"
       },
       "prose:any:bytes=..65535,line-end-whitespace=reject": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,bytes=..65535,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:864b13651a4f4d70",
+        "pinned": "tp1:u18.0r1:any:bytes=..65535,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:bc47c787a5a0a181",
         "short": "prose:any:bytes=..65535,line-end-whitespace=reject"
       },
       "prose:any:line-end-whitespace=permit": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:b77d12ddfbd4cdbb",
+        "pinned": "tp1:u18.0r1:any:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:00b1b4ff875f315f",
         "short": "prose:any:line-end-whitespace=permit"
       },
       "prose:any:mixed-script-words=reject": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:375487a07636e10a",
+        "pinned": "tp1:u18.0r1:any:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:b21bab7d951273ac",
         "short": "prose:any:mixed-script-words=reject"
       },
       "prose:arabic-script+latin-text:mixed-script-words=reject": {
-        "pinned": "tp1:u18.0r1:arabic-script@1+latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:836821db8e1d60bb",
+        "pinned": "tp1:u18.0r1:arabic-script@1+latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:13364a20c2cfacbf",
         "short": "prose:arabic-script+latin-text:mixed-script-words=reject"
       },
       "prose:emoji@1=reject": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:fe9db717d6cc4d64",
+        "pinned": "tp1:u18.0r1:any:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,emoji@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:1053bab2539958ad",
         "short": "prose:emoji@1=reject"
       },
       "prose:latin-text+u2212+u00b3+u00b2+u03bc:mixed-script-words=reject": {
-        "pinned": "tp1:u18.0r1:latin-text@1+u00b2..u00b3+u03bc+u2212:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:eca8901ee82e215e",
+        "pinned": "tp1:u18.0r1:latin-text@1+u00b2..u00b3+u03bc+u2212:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:4aee031a91115996",
         "short": "prose:latin-text+u2212+u00b3+u00b2+u03bc:mixed-script-words=reject"
       },
       "prose:latin-text:emoji=reject": {
-        "pinned": "tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:33935d9a44d16db4",
+        "pinned": "tp1:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,emoji@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:261ea373b7427cae",
         "short": "prose:latin-text:emoji=reject"
       },
       "prose:mixed-script-words=reject": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:375487a07636e10a",
+        "pinned": "tp1:u18.0r1:any:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:b21bab7d951273ac",
         "short": "prose:mixed-script-words=reject"
       },
       "prose@1": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:6babce6e23b24eac",
+        "pinned": "tp1:u18.0r1:any:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:27213870038cf134",
         "short": "prose@1"
       },
       "prose@1:any": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:6babce6e23b24eac",
+        "pinned": "tp1:u18.0r1:any:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:27213870038cf134",
         "short": "prose@1:any"
       },
       "source": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:4d02b464eb7a07f4",
+        "pinned": "tp1:u18.0r1:any:blank-substitutes@1=reject,bom=strip,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:50f845e32100b53f",
         "short": "source"
       },
       "source:any": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:4d02b464eb7a07f4",
+        "pinned": "tp1:u18.0r1:any:blank-substitutes@1=reject,bom=strip,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:50f845e32100b53f",
         "short": "source:any"
       },
       "source:any:bom=text": {
-        "pinned": "tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,direction-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:39cc0a51b0742b17",
+        "pinned": "tp1:u18.0r1:any:blank-substitutes@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:86cc8b9501869516",
         "short": "source:any:bom=text"
       },
       "u2214+u2212+u2213": {
@@ -548,7 +548,7 @@
       },
       "contradictory-setting": {
         "error": "Duplicate",
-        "short": "any:emoji=reject,bidi-controls=reject,emoji=permit"
+        "short": "any:emoji=reject,direction-overrides=reject,emoji=permit"
       },
       "custom": {
         "error": "UnknownId",
@@ -644,10 +644,12 @@
           "arabic-script@1"
         ],
         "rules": {
-          "bidi-controls@1": "reject",
           "controls-except-tab-lf@1": "reject",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "ideographic-space@1": "reject",
           "invisibles@1": "reject",
@@ -661,7 +663,7 @@
           "tag-payloads@1": "reject",
           "unassigned@1": "reject"
         },
-        "string": "tp1:u18.0r1:arabic-script@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:ea5e887bfbc1756a"
+        "string": "tp1:u18.0r1:arabic-script@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:dfde1e9591c71c55"
       },
       "bare-scalar-list": {
         "bom": "text",
@@ -680,13 +682,15 @@
         "repertoire": "any",
         "rules": {
           "apostrophe-variants@1": "repair",
-          "bidi-controls@1": "reject",
           "blank-substitutes@1": "reject",
           "blank@1": "reject",
           "controls-except-lf@1": "repair",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
           "direction-marks@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "hyphen-variants@1": "repair",
           "ideographic-space@1": "repair",
@@ -709,7 +713,7 @@
           "unassigned@1": "reject",
           "word-joiners@1": "repair"
         },
-        "string": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,bom=strip,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:60a04a54d187f29e"
+        "string": "tp1:u18.0r1:any:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,bom=strip,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:70ecc117c780f34e"
       },
       "bom-strip-sorted": {
         "bom": "strip",
@@ -717,10 +721,10 @@
         "limits": {},
         "repertoire": "any",
         "rules": {
-          "bidi-controls@1": "reject",
+          "blank@1": "reject",
           "controls@1": "reject"
         },
-        "string": "tp1:u18.0r1:any:bidi-controls@1=reject,bom=strip,controls@1=reject:c8c80a9c27473346"
+        "string": "tp1:u18.0r1:any:blank@1=reject,bom=strip,controls@1=reject:ff829390dc1a4b81"
       },
       "display-name": {
         "bom": "text",
@@ -738,13 +742,15 @@
         "repertoire": "any",
         "rules": {
           "apostrophe-variants@1": "repair",
-          "bidi-controls@1": "reject",
           "blank-substitutes@1": "reject",
           "blank@1": "reject",
           "controls-except-lf@1": "repair",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
           "direction-marks@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "hyphen-variants@1": "repair",
           "ideographic-space@1": "repair",
@@ -767,7 +773,7 @@
           "unassigned@1": "reject",
           "word-joiners@1": "repair"
         },
-        "string": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,bytes=..640,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=..64,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:9d64265bf405bc77"
+        "string": "tp1:u18.0r1:any:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,bytes=..640,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,graphemes=..64,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:01785b9c8616036d"
       },
       "every-repair": {
         "bom": "text",
@@ -800,7 +806,6 @@
         "repertoire": "any",
         "rules": {
           "apostrophe-variants@1": "reject",
-          "bidi-controls@1": "reject",
           "blank-substitutes@1": "reject",
           "blank@1": "reject",
           "controls-except-lf@1": "reject",
@@ -808,7 +813,10 @@
           "controls@1": "reject",
           "cr@1": "reject",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
           "direction-marks@1": "reject",
+          "direction-overrides@1": "reject",
           "emoji@1": "reject",
           "excessive-marks@1": "reject",
           "hyphen-variants@1": "reject",
@@ -835,7 +843,7 @@
           "width-forms@1": "reject",
           "word-joiners@1": "reject"
         },
-        "string": "tp1:u18.0r1:any:apostrophe-variants@1=reject,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,controls-except-tab-lf@1=reject,controls@1=reject,cr@1=reject,detached-marks@1=reject,direction-marks@1=reject,emoji@1=reject,excessive-marks@1=reject,hyphen-variants@1=reject,ideographic-space@1=reject,invisibles@1=reject,latin-ligatures@1=reject,line-breaks@1=reject,line-end-whitespace@1=reject,mixed-script-words@1=reject,non-nfc@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=reject,paste-debris@1=reject,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,source-controls@1=reject,space-variants@1=reject,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,width-forms@1=reject,word-joiners@1=reject:19499e1f1765735e"
+        "string": "tp1:u18.0r1:any:apostrophe-variants@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=reject,controls-except-tab-lf@1=reject,controls@1=reject,cr@1=reject,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,emoji@1=reject,excessive-marks@1=reject,hyphen-variants@1=reject,ideographic-space@1=reject,invisibles@1=reject,latin-ligatures@1=reject,line-breaks@1=reject,line-end-whitespace@1=reject,mixed-script-words@1=reject,non-nfc@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=reject,paste-debris@1=reject,private-use@1=reject,repeated-spaces@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,source-controls@1=reject,space-variants@1=reject,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,width-forms@1=reject,word-joiners@1=reject:cc74d3dae21bdecc"
       },
       "every-unit": {
         "bom": "text",
@@ -860,9 +868,9 @@
         },
         "repertoire": "any",
         "rules": {
-          "bidi-controls@1": "reject"
+          "blank@1": "reject"
         },
-        "string": "tp1:u18.0r1:any:bidi-controls@1=reject,bytes=..96,graphemes=1..40,scalars=1..,utf16=2..50:43336999cf69d31e"
+        "string": "tp1:u18.0r1:any:blank@1=reject,bytes=..96,graphemes=1..40,scalars=1..,utf16=2..50:e084708001a05b9f"
       },
       "explicit-zero": {
         "bom": "text",
@@ -883,10 +891,12 @@
         },
         "repertoire": "any",
         "rules": {
-          "bidi-controls@1": "reject",
           "controls-except-tab-lf@1": "reject",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "ideographic-space@1": "reject",
           "invisibles@1": "reject",
@@ -900,7 +910,7 @@
           "tag-payloads@1": "reject",
           "unassigned@1": "reject"
         },
-        "string": "tp1:u18.0r1:any:bidi-controls@1=reject,bytes=0..,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,scalars=..0,tag-payloads@1=reject,unassigned@1=reject,utf16=0..0:7b9a491692469404"
+        "string": "tp1:u18.0r1:any:bytes=0..,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,scalars=..0,tag-payloads@1=reject,unassigned@1=reject,utf16=0..0:c31cb49cfc18efca"
       },
       "label-all-packs": {
         "bom": "text",
@@ -915,13 +925,15 @@
         ],
         "rules": {
           "apostrophe-variants@1": "repair",
-          "bidi-controls@1": "reject",
           "blank-substitutes@1": "reject",
           "blank@1": "reject",
           "controls-except-lf@1": "repair",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
           "direction-marks@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "hyphen-variants@1": "repair",
           "ideographic-space@1": "repair",
@@ -944,7 +956,7 @@
           "unassigned@1": "reject",
           "word-joiners@1": "repair"
         },
-        "string": "tp1:u18.0r1:arabic-script@1+cyrillic-text@1+east-asian-text@1+greek-text@1+latin-text@1:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:8c5a6ced91bc18e6"
+        "string": "tp1:u18.0r1:arabic-script@1+cyrillic-text@1+east-asian-text@1+greek-text@1+latin-text@1:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:75505f57fd4fb999"
       },
       "label-any": {
         "bom": "text",
@@ -953,13 +965,15 @@
         "repertoire": "any",
         "rules": {
           "apostrophe-variants@1": "repair",
-          "bidi-controls@1": "reject",
           "blank-substitutes@1": "reject",
           "blank@1": "reject",
           "controls-except-lf@1": "repair",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
           "direction-marks@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "hyphen-variants@1": "repair",
           "ideographic-space@1": "repair",
@@ -982,7 +996,7 @@
           "unassigned@1": "reject",
           "word-joiners@1": "repair"
         },
-        "string": "tp1:u18.0r1:any:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:349d41ff3bf05509"
+        "string": "tp1:u18.0r1:any:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:bb3d5d19fe6f0ae1"
       },
       "label-latin-greek-max-80": {
         "bom": "text",
@@ -999,13 +1013,15 @@
         ],
         "rules": {
           "apostrophe-variants@1": "repair",
-          "bidi-controls@1": "reject",
           "blank-substitutes@1": "reject",
           "blank@1": "reject",
           "controls-except-lf@1": "repair",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
           "direction-marks@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "hyphen-variants@1": "repair",
           "ideographic-space@1": "repair",
@@ -1028,7 +1044,7 @@
           "unassigned@1": "reject",
           "word-joiners@1": "repair"
         },
-        "string": "tp1:u18.0r1:greek-text@1+latin-text@1:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:962255ecf328e49a"
+        "string": "tp1:u18.0r1:greek-text@1+latin-text@1:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,graphemes=..80,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,styled-alphanumerics@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:51ec8494221b4a59"
       },
       "latin-invisibles-nfc": {
         "bom": "text",
@@ -1057,10 +1073,12 @@
           "latin-text@1"
         ],
         "rules": {
-          "bidi-controls@1": "reject",
           "controls-except-tab-lf@1": "reject",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "ideographic-space@1": "reject",
           "invisibles@1": "reject",
@@ -1075,7 +1093,7 @@
           "tag-payloads@1": "reject",
           "unassigned@1": "reject"
         },
-        "string": "tp1:u18.0r1:arabic-script@1+latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:836821db8e1d60bb"
+        "string": "tp1:u18.0r1:arabic-script@1+latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:13364a20c2cfacbf"
       },
       "lawvm-east-asian-legal": {
         "bom": "text",
@@ -1090,13 +1108,15 @@
         ],
         "rules": {
           "apostrophe-variants@1": "repair",
-          "bidi-controls@1": "reject",
           "blank-substitutes@1": "reject",
           "blank@1": "reject",
           "controls-except-lf@1": "repair",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
           "direction-marks@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "hyphen-variants@1": "repair",
           "ideographic-space@1": "repair",
@@ -1118,7 +1138,7 @@
           "unassigned@1": "reject",
           "word-joiners@1": "repair"
         },
-        "string": "tp1:u18.0r1:east-asian-text@1+latin-text@1+u2160..u216f+u2460..u2473+u25cb:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:85482dd5d643bef2"
+        "string": "tp1:u18.0r1:east-asian-text@1+latin-text@1+u2160..u216f+u2460..u2473+u25cb:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:08e11099abfbf2e6"
       },
       "lawvm-latin-sup": {
         "bom": "text",
@@ -1131,13 +1151,15 @@
         ],
         "rules": {
           "apostrophe-variants@1": "repair",
-          "bidi-controls@1": "reject",
           "blank-substitutes@1": "reject",
           "blank@1": "reject",
           "controls-except-lf@1": "repair",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
           "direction-marks@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "hyphen-variants@1": "repair",
           "ideographic-space@1": "repair",
@@ -1159,7 +1181,7 @@
           "unassigned@1": "reject",
           "word-joiners@1": "repair"
         },
-        "string": "tp1:u18.0r1:latin-text@1+u00b2..u00b3+u00b9:apostrophe-variants@1=repair,bidi-controls@1=reject,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:4e17fd2f67d03919"
+        "string": "tp1:u18.0r1:latin-text@1+u00b2..u00b3+u00b9:apostrophe-variants@1=repair,blank-substitutes@1=reject,blank@1=reject,controls-except-lf@1=repair,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,hyphen-variants@1=repair,ideographic-space@1=repair,invisibles@1=reject,latin-ligatures@1=repair,line-breaks@1=reject,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,outer-whitespace@1=repair,paste-debris@1=repair,private-use@1=reject,repeated-spaces@1=repair,replacement-characters@1=reject,soft-hyphens@1=repair,space-variants@1=repair,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=repair:d450e566d4362538"
       },
       "markdown-comment": {
         "bom": "text",
@@ -1172,10 +1194,12 @@
         },
         "repertoire": "any",
         "rules": {
-          "bidi-controls@1": "reject",
           "controls-except-tab-lf@1": "reject",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "ideographic-space@1": "reject",
           "invisibles@1": "reject",
@@ -1189,7 +1213,7 @@
           "tag-payloads@1": "reject",
           "unassigned@1": "reject"
         },
-        "string": "tp1:u18.0r1:any:bidi-controls@1=reject,bytes=..65535,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:864b13651a4f4d70"
+        "string": "tp1:u18.0r1:any:bytes=..65535,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:bc47c787a5a0a181"
       },
       "maximum-integers": {
         "bom": "text",
@@ -1241,10 +1265,12 @@
         },
         "repertoire": "any",
         "rules": {
-          "bidi-controls@1": "reject",
           "controls-except-tab-lf@1": "reject",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "ideographic-space@1": "reject",
           "invisibles@1": "reject",
@@ -1258,7 +1284,7 @@
           "tag-payloads@1": "reject",
           "unassigned@1": "reject"
         },
-        "string": "tp1:u18.0r1:any:bidi-controls@1=reject,bytes=..3000,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..300,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:c9f2ab4521bf1654"
+        "string": "tp1:u18.0r1:any:bytes=..3000,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,graphemes=..300,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:5f63bb60c8128c9f"
       },
       "prose-any": {
         "bom": "text",
@@ -1266,10 +1292,12 @@
         "limits": {},
         "repertoire": "any",
         "rules": {
-          "bidi-controls@1": "reject",
           "controls-except-tab-lf@1": "reject",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "ideographic-space@1": "reject",
           "invisibles@1": "reject",
@@ -1283,7 +1311,7 @@
           "tag-payloads@1": "reject",
           "unassigned@1": "reject"
         },
-        "string": "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:6babce6e23b24eac"
+        "string": "tp1:u18.0r1:any:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:27213870038cf134"
       },
       "prose-latin": {
         "bom": "text",
@@ -1293,10 +1321,12 @@
           "latin-text@1"
         ],
         "rules": {
-          "bidi-controls@1": "reject",
           "controls-except-tab-lf@1": "reject",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "ideographic-space@1": "reject",
           "invisibles@1": "reject",
@@ -1310,7 +1340,7 @@
           "tag-payloads@1": "reject",
           "unassigned@1": "reject"
         },
-        "string": "tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:0eb7674875f27b06"
+        "string": "tp1:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:53dda1b73f33f7bf"
       },
       "prose-latin-math": {
         "bom": "text",
@@ -1323,10 +1353,12 @@
           "u2212"
         ],
         "rules": {
-          "bidi-controls@1": "reject",
           "controls-except-tab-lf@1": "reject",
           "cr@1": "repair",
           "detached-marks@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
+          "direction-overrides@1": "reject",
           "excessive-marks@1": "reject",
           "ideographic-space@1": "reject",
           "invisibles@1": "reject",
@@ -1341,7 +1373,7 @@
           "tag-payloads@1": "reject",
           "unassigned@1": "reject"
         },
-        "string": "tp1:u18.0r1:latin-text@1+u00b2..u00b3+u03bc+u2212:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:eca8901ee82e215e"
+        "string": "tp1:u18.0r1:latin-text@1+u00b2..u00b3+u03bc+u2212:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:4aee031a91115996"
       },
       "source-any": {
         "bom": "strip",
@@ -1349,9 +1381,11 @@
         "limits": {},
         "repertoire": "any",
         "rules": {
-          "bidi-controls@1": "reject",
           "blank-substitutes@1": "reject",
+          "direction-embeddings@1": "reject",
+          "direction-isolates@1": "reject",
           "direction-marks@1": "reject",
+          "direction-overrides@1": "reject",
           "ideographic-space@1": "reject",
           "invisibles@1": "reject",
           "nonstandard-separators@1": "reject",
@@ -1362,7 +1396,7 @@
           "unassigned@1": "reject",
           "word-joiners@1": "reject"
         },
-        "string": "tp1:u18.0r1:any:bidi-controls@1=reject,blank-substitutes@1=reject,bom=strip,direction-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:4d02b464eb7a07f4"
+        "string": "tp1:u18.0r1:any:blank-substitutes@1=reject,bom=strip,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,ideographic-space@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:50f845e32100b53f"
       }
     }
   }

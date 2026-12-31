@@ -34,10 +34,12 @@ pub(crate) const fn is_replacement_char(scalar: char) -> bool {
     scalar == '\u{FFFD}'
 }
 
-/// Whether `scalar` is a width form matched by `width-forms`.
+/// Whether `scalar` is a width form matched by `width-forms`. U+3000 has a rule of its own, and
+/// U+FFA0 HALFWIDTH HANGUL FILLER, which shows nothing, is `invisibles`'s.
 #[inline]
 pub(crate) fn is_width_form(edition: Edition, scalar: char) -> bool {
     scalar != '\u{3000}'
+        && scalar != '\u{FFA0}'
         && bmp_page_hit(&edition.tables().width_bmp_pages, scalar)
         && range_value(edition.tables().width_forms, scalar)
 }
@@ -119,8 +121,28 @@ pub(crate) fn char_only_stateless_hits(
     hits & active_stateless
 }
 
-/// All 14 rules that have a stateless single-scalar component.
-pub(crate) const STATELESS_RULES_MASK: u64 = rule_bit(RuleId::BIDI_CONTROLS)
+/// The three direction-control rules, which together own every `Bidi_Control` scalar but the
+/// direction marks.
+pub(crate) const DIRECTION_CONTROLS_MASK: u64 = rule_bit(RuleId::DIRECTION_OVERRIDES)
+    | rule_bit(RuleId::DIRECTION_ISOLATES)
+    | rule_bit(RuleId::DIRECTION_EMBEDDINGS);
+
+/// The direction-control rule that owns `scalar`: U+202A and U+202B open embeddings and U+202C
+/// POP DIRECTIONAL FORMATTING closes one, U+202D and U+202E open overrides, and U+2066 to U+2069
+/// open and close isolates. U+202C goes with the embeddings, since it can only end what an
+/// opener before it in the same paragraph started, and an override opener stays its own rule's.
+#[inline]
+pub(crate) const fn direction_control_rule(scalar: char) -> Option<RuleId> {
+    match scalar {
+        '\u{202A}' | '\u{202B}' | '\u{202C}' => Some(RuleId::DIRECTION_EMBEDDINGS),
+        '\u{202D}' | '\u{202E}' => Some(RuleId::DIRECTION_OVERRIDES),
+        '\u{2066}'..='\u{2069}' => Some(RuleId::DIRECTION_ISOLATES),
+        _ => None,
+    }
+}
+
+/// All 16 rules that have a stateless single-scalar component.
+pub(crate) const STATELESS_RULES_MASK: u64 = DIRECTION_CONTROLS_MASK
     | rule_bit(RuleId::DIRECTION_MARKS)
     | rule_bit(RuleId::CONTROLS)
     | rule_bit(RuleId::CONTROLS_EXCEPT_LF)
@@ -137,7 +159,7 @@ pub(crate) const STATELESS_RULES_MASK: u64 = rule_bit(RuleId::BIDI_CONTROLS)
 
 /// Compute the bitmask of stateless rules in `active_stateless` that match `scalar`.
 ///
-/// The hot path for ordinary scalars checks all 14 stateless rules with one bitmask test and
+/// The hot path for ordinary scalars checks all 16 stateless rules with one bitmask test and
 /// skips binary searches via compile-time BMP page masks.
 #[inline(always)]
 pub(crate) fn stateless_hits(
@@ -153,7 +175,7 @@ pub(crate) fn stateless_hits(
         | rule_bit(RuleId::CONTROLS_EXCEPT_LF)
         | rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF);
     const CLASS_MASK: u64 = CTRL_MASK
-        | rule_bit(RuleId::BIDI_CONTROLS)
+        | DIRECTION_CONTROLS_MASK
         | rule_bit(RuleId::PRIVATE_USE)
         | rule_bit(RuleId::UNASSIGNED);
     const SPECIFIC_CHAR_MASK: u64 = rule_bit(RuleId::DIRECTION_MARKS)
@@ -182,11 +204,11 @@ pub(crate) fn stateless_hits(
                 }
             }
         }
-        if (active_stateless & rule_bit(RuleId::BIDI_CONTROLS)) != 0
+        if (active_stateless & DIRECTION_CONTROLS_MASK) != 0
             && classes.contains(Class::BidiControl)
-            && !is_direction_mark(scalar)
+            && let Some(rule) = direction_control_rule(scalar)
         {
-            hits |= rule_bit(RuleId::BIDI_CONTROLS);
+            hits |= rule_bit(rule);
         }
         if (active_stateless & rule_bit(RuleId::PRIVATE_USE)) != 0
             && classes.contains(Class::PrivateUse)

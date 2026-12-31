@@ -40,8 +40,8 @@ ENGINE = "libtext_policy_eng.so.1"
 CFLAGS = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-pedantic", f"-I{INCLUDE}"]
 SANITIZE = ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
 STUBS = {"replaced": ["-DTIER=8"], "tierless": ["-DTIER=0"], "odd": ["-DTIER=0", "-DODD_OUTCOME"]}
-REFUSED_IN_WORDS = "refuse: contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE)\n"
-REFUSED_STABLY = "refuse: bidi-controls@1 at 1..4 of 2 violations\n"
+REFUSED_IN_WORDS = "refuse: contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE)\n"
+REFUSED_STABLY = "refuse: direction-overrides@1 at 1..4 of 2 violations\n"
 EAGER = {
     "library": "tier 7: yes\naccept 5 bytes\n" + REFUSED_IN_WORDS,
     "replaced": "tier 7: no\naccept 5 bytes\n" + REFUSED_STABLY,

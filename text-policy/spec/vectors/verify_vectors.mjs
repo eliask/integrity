@@ -274,7 +274,9 @@ for (const badStr of ["\uD800", "\uDC00", "ok\uD800", "\uD83Dabc", "\uDC00\uD800
 const CATALOGUE_RULES = {
     "tag-payloads@1": false,
     "emoji@1": false,
-    "bidi-controls@1": false,
+    "direction-embeddings@1": false,
+    "direction-isolates@1": false,
+    "direction-overrides@1": false,
     "direction-marks@1": true,
     "invisibles@1": false,
     "controls@1": false,

@@ -169,12 +169,12 @@ let Admission::Refuse(refused) = name.admit(typed, &name.options_for_input(1024)
     unreachable!("label refuses U+202E");
 };
 let findings = refused.findings(name.edition());
-assert_eq!(findings.len(), 1); // bidi-controls and invisibles at bytes 2..5
+assert_eq!(findings.len(), 1); // direction-overrides at bytes 2..5
 let finding = findings.get(0).expect("one finding");
 let explanation = finding.explanation().expect("a reason");
 println!("{} at {:?}: {}", finding.name().unwrap_or_default(), finding.location(), explanation.explanation);
-println!("{}", explanation.next_step); // Remove the direction control: ...
-println!("Your name {}.", explanation.found); // Your name contains a direction control.
+println!("{}", explanation.next_step); // Remove the override: ...
+println!("Your name {}.", explanation.found); // Your name contains a direction override.
 assert!(refused.checks_not_run(&name).contains(Check::Limits));
 println!("{}", catalogue::check(Check::Limits).explanation); // The text was not checked against ...
 ```

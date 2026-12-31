@@ -67,12 +67,12 @@ Comparison candidates include PRECIS implementations such as Go `x/text/secure/p
 Overrides, embeddings, isolates and marks modify display order. Example: `\u{202E}, \u{202B}, \u{2067}, \u{200F}`
 
 - **Consequence.** Readers can see a different order from the underlying text. [Trojan Source (CVE-2021-42574)](<https://www.usenix.org/conference/usenixsecurity23/presentation/boucher>)
-- **Configuration.** `text-inspect FILE` warns on an override, embedding or isolate, and on a direction mark between two letters or digits. For source text, run `text-inspect --policy source FILE`, which also refuses hidden characters and terminal controls, or `text-inspect --reject bidi-controls FILE` for direction controls alone.
+- **Configuration.** `text-inspect FILE` warns on an override, embedding or isolate, and on a direction mark between two letters or digits. For source text, run `text-inspect --policy source FILE`, which also refuses hidden characters and terminal controls, or `text-inspect --reject direction-overrides --reject direction-isolates --reject direction-embeddings FILE` for direction controls alone.
 - **Reproducer.** Gate-tested
-  - [rejecting_<wbr>bidi_<wbr>controls_<wbr>refuses_<wbr>literal_<wbr>controls_<wbr>including_<wbr>balanced_<wbr>isolates in inspector_cli.rs](../text-policy/tests/inspector_cli.rs)
+  - [rejecting_<wbr>direction_<wbr>isolates_<wbr>refuses_<wbr>balanced_<wbr>isolates in inspector_cli.rs](../text-policy/tests/inspector_cli.rs)
   - [class_<wbr>1_<wbr>direction_<wbr>formatting_<wbr>escape_<wbr>and_<wbr>controls in review.rs](../text-policy/tests/review.rs)
   - [a_<wbr>direction_<wbr>mark_<wbr>between_<wbr>letters_<wbr>or_<wbr>digits_<wbr>warns in review.rs](../text-policy/tests/review.rs)
-- **Limits.** Legitimate isolates are refused; direction marks pass --reject bidi-controls, while source refuses them under direction-marks. Renderers still own bidi isolation.
+- **Limits.** Isolates and embeddings that translations use are refused by default; a repository path line permits direction-embeddings for legacy translations alone. Direction marks have a rule of their own, which source refuses. Renderers still own bidi isolation.
 
 ### Default ignorables
 

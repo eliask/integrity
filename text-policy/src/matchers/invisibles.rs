@@ -4,10 +4,9 @@
 use bounded_unicode::JoiningType;
 
 use super::context::{
-    ZeroWidthSpaceContext, in_zero_width_run_pub, is_direction_mark, is_jamo_separation,
-    is_mark_after_joiner, is_registered_variation, is_virama, is_word_joining_window,
-    non_joiner_is_orthographic, non_joiner_unresolved, opens_text_pub, passed_by_debris_test_pub,
-    zwsp_classify_with_after,
+    ZeroWidthSpaceContext, in_zero_width_run_pub, is_jamo_separation, is_mark_after_joiner,
+    is_registered_variation, is_virama, is_word_joining_window, non_joiner_is_orthographic,
+    non_joiner_unresolved, opens_text_pub, passed_by_debris_test_pub, zwsp_classify_with_after,
 };
 use super::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use super::emoji::ListedClusterTracker;
@@ -151,11 +150,6 @@ enum PendingInv {
         end: usize,
         exemption: InvisibleExemption,
     },
-    TagPayload {
-        start: usize,
-        end: usize,
-        cluster_id: u64,
-    },
     Zwsp {
         start: usize,
         count: usize,
@@ -186,7 +180,6 @@ enum PendingInv {
         cluster_id: u64,
         scalar: char,
         classes: crate::Classes,
-        tag_payload: bool,
         mark_after_joiner: bool,
         cluster_listed: Option<bool>,
     },
@@ -198,7 +191,6 @@ impl PendingInv {
         match *self {
             Self::ReadySingle { start, .. }
             | Self::ReadyExempt { start, .. }
-            | Self::TagPayload { start, .. }
             | Self::Zwsp { start, .. }
             | Self::Zwnj { start, .. }
             | Self::AwaitingCluster { start, .. } => start,
@@ -371,7 +363,7 @@ impl InvisiblesMachine {
             }
         }
 
-        // Coalesce adjacent TagPayload within the same cluster.
+        // Coalesce a run of zero-width spaces or non-joiners into one pending item.
         let last_mut = if self.overflow_head < self.overflow.len() {
             self.overflow.last_mut()
         } else {
@@ -380,47 +372,7 @@ impl InvisiblesMachine {
                 .and_then(|i| self.inline.get_mut(i))
         };
         if let Some(last) = last_mut {
-            if let (
-                PendingInv::AwaitingCluster {
-                    start: ls,
-                    end: le,
-                    cluster_id: lc,
-                    tag_payload: true,
-                    cluster_listed: Some(false),
-                    ..
-                },
-                PendingInv::TagPayload {
-                    start: ns,
-                    end: ne,
-                    cluster_id: nc,
-                },
-            ) = (*last, item)
-                && lc == nc
-                && le == ns
-            {
-                *last = PendingInv::TagPayload {
-                    start: ls,
-                    end: ne,
-                    cluster_id: lc,
-                };
-                return Ok(());
-            }
             match (last, item) {
-                (
-                    PendingInv::TagPayload {
-                        end: le,
-                        cluster_id: lc,
-                        ..
-                    },
-                    PendingInv::TagPayload {
-                        start: ns,
-                        end: ne,
-                        cluster_id: nc,
-                    },
-                ) if *lc == nc && *le == ns => {
-                    *le = ne;
-                    return Ok(());
-                }
                 (
                     PendingInv::Zwsp {
                         start: ls,
@@ -648,7 +600,6 @@ impl InvisiblesMachine {
 
     fn flush_ready(
         &mut self,
-        eof: bool,
         acct: &mut Accounting<'_>,
         emit: &mut RuleSink<'_>,
     ) -> Result<(), Exhaustion> {
@@ -657,79 +608,9 @@ impl InvisiblesMachine {
             let Some(&first_item) = self.inline.first() else {
                 break;
             };
-            // Normalize a resolved tag payload at the front and coalesce any contiguous
-            // same-cluster resolved tag payloads immediately following it before checking
-            // readiness, so `inline_len >= 2` implies a strictly subsequent item arrived.
-            let front = match first_item {
-                PendingInv::TagPayload {
-                    start,
-                    mut end,
-                    cluster_id,
-                }
-                | PendingInv::AwaitingCluster {
-                    start,
-                    mut end,
-                    cluster_id,
-                    tag_payload: true,
-                    cluster_listed: Some(false),
-                    ..
-                } => {
-                    while self.inline_len >= 2 {
-                        let merge_end = match self.inline.get(1) {
-                            Some(&PendingInv::TagPayload {
-                                start: ns,
-                                end: ne,
-                                cluster_id: nc,
-                            })
-                            | Some(&PendingInv::AwaitingCluster {
-                                start: ns,
-                                end: ne,
-                                cluster_id: nc,
-                                tag_payload: true,
-                                cluster_listed: Some(false),
-                                ..
-                            }) if nc == cluster_id && ns == end => Some(ne),
-                            _ => None,
-                        };
-                        let Some(ne) = merge_end else {
-                            break;
-                        };
-                        end = ne;
-                        for i in 2..self.inline_len {
-                            if let Some(&next) = self.inline.get(i)
-                                && let Some(dst) = self.inline.get_mut(i - 1)
-                            {
-                                *dst = next;
-                            }
-                        }
-                        self.inline_len -= 1;
-                        if self.overflow_head < self.overflow.len() {
-                            if let Some(&first_ov) = self.overflow.get(self.overflow_head)
-                                && let Some(dst) = self.inline.get_mut(self.inline_len)
-                            {
-                                *dst = first_ov;
-                                self.inline_len += 1;
-                            }
-                            self.overflow_head += 1;
-                        }
-                    }
-                    let normalized = PendingInv::TagPayload {
-                        start,
-                        end,
-                        cluster_id,
-                    };
-                    if let Some(slot) = self.inline.first_mut() {
-                        *slot = normalized;
-                    }
-                    normalized
-                }
-                other => other,
-            };
+            let front = first_item;
             let ready = match front {
                 PendingInv::ReadySingle { .. } | PendingInv::ReadyExempt { .. } => true,
-                PendingInv::TagPayload { cluster_id, .. } => {
-                    eof || self.inline_len >= 2 || cluster_id != self.drain_cluster_id
-                }
                 PendingInv::Zwsp {
                     resolved_after,
                     cluster_listed,
@@ -783,9 +664,6 @@ impl InvisiblesMachine {
                         },
                         acct,
                     )?;
-                }
-                PendingInv::TagPayload { start, end, .. } => {
-                    emit(Event::complete(start..end, MatchKind::TagPayload), acct)?;
                 }
                 PendingInv::Zwsp {
                     start,
@@ -940,12 +818,11 @@ impl InvisiblesMachine {
                 PendingInv::AwaitingCluster {
                     start,
                     end,
-                    cluster_id,
                     scalar,
                     classes,
-                    tag_payload,
                     mark_after_joiner,
                     cluster_listed: Some(listed),
+                    ..
                 } => {
                     if listed {
                         emit(
@@ -953,42 +830,6 @@ impl InvisiblesMachine {
                                 span: start..end,
                                 exemption: InvisibleExemption::EmojiSequence,
                             },
-                            acct,
-                        )?;
-                    } else if tag_payload {
-                        let mut merged_end = end;
-                        while let Some(&PendingInv::AwaitingCluster {
-                            start: ns,
-                            end: ne,
-                            cluster_id: ncid,
-                            tag_payload: true,
-                            cluster_listed: Some(false),
-                            ..
-                        }) = self.inline.first()
-                            && ncid == cluster_id
-                            && ns == merged_end
-                        {
-                            merged_end = ne;
-                            for i in 1..self.inline_len {
-                                if let Some(&next) = self.inline.get(i)
-                                    && let Some(dst) = self.inline.get_mut(i - 1)
-                                {
-                                    *dst = next;
-                                }
-                            }
-                            self.inline_len -= 1;
-                            if self.overflow_head < self.overflow.len() {
-                                if let Some(&first_ov) = self.overflow.get(self.overflow_head)
-                                    && let Some(dst) = self.inline.get_mut(self.inline_len)
-                                {
-                                    *dst = first_ov;
-                                    self.inline_len += 1;
-                                }
-                                self.overflow_head += 1;
-                            }
-                        }
-                        emit(
-                            Event::complete(start..merged_end, MatchKind::TagPayload),
                             acct,
                         )?;
                     } else if mark_after_joiner {
@@ -1082,7 +923,7 @@ impl InvisiblesMachine {
                     self.resolve_zwnj_non_mark(Some(scalar));
                 }
             }
-            self.flush_ready(false, acct, emit)?;
+            self.flush_ready(acct, emit)?;
 
             // Advance `ListedClusterTracker` for this cluster.
             if is_first_in_cluster {
@@ -1108,13 +949,14 @@ impl InvisiblesMachine {
             }
 
             let classes = facts.classes;
-            let tag_payload = classes.contains(Class::TagPayload);
             let prev_scalar = self.back1;
 
             let is_invisible = (classes.contains(Class::Format)
                 || classes.contains(Class::DefaultIgnorable))
                 && scalar != '\u{00AD}'
-                && !is_direction_mark(scalar)
+                && !classes.contains(Class::BidiControl)
+                && !classes.contains(Class::TagPayload)
+                && !classes.contains(Class::Unassigned)
                 && !range_value(edition.tables().prepended_concatenation_marks, scalar);
 
             if is_invisible {
@@ -1391,7 +1233,6 @@ impl InvisiblesMachine {
                                                 cluster_id: cid,
                                                 scalar,
                                                 classes,
-                                                tag_payload: false,
                                                 mark_after_joiner,
                                                 cluster_listed,
                                             },
@@ -1457,16 +1298,6 @@ impl InvisiblesMachine {
                                         acct,
                                         emit,
                                     )?;
-                                } else if cluster_listed == Some(false) && tag_payload {
-                                    self.push_pending(
-                                        PendingInv::TagPayload {
-                                            start: at,
-                                            end,
-                                            cluster_id: cid,
-                                        },
-                                        acct,
-                                        emit,
-                                    )?;
                                 } else {
                                     self.push_pending(
                                         PendingInv::AwaitingCluster {
@@ -1475,7 +1306,6 @@ impl InvisiblesMachine {
                                             cluster_id: cid,
                                             scalar,
                                             classes,
-                                            tag_payload,
                                             mark_after_joiner,
                                             cluster_listed,
                                         },
@@ -1493,7 +1323,7 @@ impl InvisiblesMachine {
                 self.resolve_cluster(cid, self.listed.is_listed());
                 self.in_emoji_cluster = false;
             }
-            self.flush_ready(false, acct, emit)?;
+            self.flush_ready(acct, emit)?;
 
             // Advance context after classifying `scalar`.
             if !signature {
@@ -1571,7 +1401,7 @@ impl RuleMachine for InvisiblesMachine {
         self.resolve_zwsp(None);
         self.resolve_zwnj_debris(true);
         self.resolve_zwnj_non_mark(None);
-        self.flush_ready(true, acct, emit)
+        self.flush_ready(acct, emit)
     }
 
     #[inline]

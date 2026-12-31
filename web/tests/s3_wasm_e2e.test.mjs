@@ -325,7 +325,7 @@ test("NFC repair (F13), repair ledger attribution, every violation of a refusal,
     assert.equal(refusal.at.stage, "candidate");
     assert.deepEqual(
       refusal.violations.map((v) => v.reason.rule),
-      ["bidi-controls@1", "invisibles@1"],
+      ["direction-overrides@1", "invisibles@1"],
     );
     assert.equal(refusal.total, 2);
     assert.equal(refusal.truncated, false);

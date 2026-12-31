@@ -968,7 +968,7 @@ fn boring_scalars_under_the_minimal_edition_policies() {
         (RuleId::CR, Action::Repair),
         (RuleId::NON_NFC, Action::Repair),
         (RuleId::CONTROLS, Action::Reject),
-        (RuleId::BIDI_CONTROLS, Action::Reject),
+        (RuleId::DIRECTION_OVERRIDES, Action::Reject),
         (RuleId::TAG_PAYLOADS, Action::Reject),
     ]));
 }

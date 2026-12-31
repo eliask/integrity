@@ -177,30 +177,44 @@ mechanism = "whole-field-blank"
 [[disposition]]
 predicate = "prop/Bidi_Control@1"
 kind = "rule"
-definition = "bidi-controls@1"
+definition = "direction-overrides@1"
 relation = "superset"
-note = "The direction marks U+200E, U+200F and U+061C have their own rule."
+note = "U+202D and U+202E; isolates, embeddings and direction marks have rules of their own."
+
+[[disposition]]
+predicate = "prop/Bidi_Control@1"
+kind = "rule"
+definition = "direction-isolates@1"
+relation = "superset"
+note = "U+2066 to U+2069; overrides, embeddings and direction marks have rules of their own."
+
+[[disposition]]
+predicate = "prop/Bidi_Control@1"
+kind = "rule"
+definition = "direction-embeddings@1"
+relation = "superset"
+note = "U+202A, U+202B and U+202C, which closes embeddings and overrides alike; the other Bidi_Control scalars have rules of their own."
 
 [[disposition]]
 predicate = "prop/Bidi_Control@1"
 kind = "rule"
 definition = "direction-marks@1"
 relation = "superset"
-note = "The three direction marks; the other Bidi_Control scalars are bidi-controls@1's."
+note = "The three direction marks; the other Bidi_Control scalars are the direction-control rules'."
 
 [[disposition]]
 predicate = "prop/gc/Cf@1"
 kind = "rule"
 definition = "invisibles@1"
 relation = "overlap"
-note = "U+00AD has its own rule, soft-hyphens@1, and the direction marks theirs, direction-marks@1."
+note = "U+00AD has its own rule, soft-hyphens@1, every Bidi_Control scalar the direction-control rules and direction-marks@1, and the tag payload scalars tag-payloads@1."
 
 [[disposition]]
 predicate = "prop/Default_Ignorable_Code_Point@1"
 kind = "rule"
 definition = "invisibles@1"
 relation = "overlap"
-note = "Includes unassigned default-ignorable code points, which unassigned@1 also matches. U+00AD has its own rule, soft-hyphens@1."
+note = "The unassigned default-ignorable code points are unassigned@1's, and U+00AD has its own rule, soft-hyphens@1."
 
 [[disposition]]
 predicate = "prop/Default_Ignorable_Code_Point@1"
@@ -433,7 +447,7 @@ predicate = "rule/width-forms@1"
 kind = "rule"
 definition = "width-forms@1"
 relation = "exact"
-note = "The <wide> and <narrow> compatibility forms other than U+3000, which ideographic-space@1 judges in context."
+note = "The <wide> and <narrow> compatibility forms other than U+3000, which ideographic-space@1 judges in context, and U+FFA0 HALFWIDTH HANGUL FILLER, which shows nothing and is invisibles@1's."
 
 [[disposition]]
 predicate = "prop/Decomposition_Type@1"

@@ -91,7 +91,7 @@ kind = "real"
 note = "U+202A LEFT-TO-RIGHT EMBEDDING before a product name, as Windows adds to copied file properties."
 fields = ["post-body"]
 outcome = "refuse"
-rule = "bidi-controls"
+rule = "direction-embeddings"
 
 [[disposition]]
 id = "replacement-characters"

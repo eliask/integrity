@@ -84,19 +84,19 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
 
   const bidiCatalogue = {
     fields: { "prose": { title: "Multiline prose" } },
-    rules: { "bidi-controls": { title: "Direction controls", supportsRepair: false } },
+    rules: { "direction-overrides": { title: "Direction overrides", supportsRepair: false } },
   };
   assert.equal(
-    formatPolicyDifference("prose", { "bidi-controls": "permit" }, null, bidiCatalogue),
-    "Multiline prose, plus Direction controls set to Permit",
+    formatPolicyDifference("prose", { "direction-overrides": "permit" }, null, bidiCatalogue),
+    "Multiline prose, plus Direction overrides set to Permit",
   );
 
   let st = createInitialState();
   st = reduce(st, {
     type: "BOOTSTRAP_READY",
     baseFieldId: "prose",
-    baseRules: { "bidi-controls": "reject", "invisibles": "reject" },
-    catalogueRules: { "bidi-controls": { supportsRepair: false } },
+    baseRules: { "direction-overrides": "reject", "invisibles": "reject" },
+    catalogueRules: { "direction-overrides": { supportsRepair: false } },
   });
   st = reduce(st, {
     type: "EVAL_STARTED",
@@ -104,9 +104,9 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
     example: { id: "bidi-override-filename", title: "F01" },
     specimen: createSpecimen({ kind: "bytes", data: f01Bytes }),
   });
-  st = reduce(st, { type: "POLICY_RULE_CHANGED", evalSeq: 3, ruleId: "bidi-controls", nextAction: "permit" });
+  st = reduce(st, { type: "POLICY_RULE_CHANGED", evalSeq: 3, ruleId: "direction-overrides", nextAction: "permit" });
   assert.equal(st.phase, "checking");
-  assert.equal(st.ruleOverrides["bidi-controls"], "permit");
+  assert.equal(st.ruleOverrides["direction-overrides"], "permit");
 
   // A delayed result for the old evalSeq must be dropped
   st = reduce(st, { type: "EVAL_SETTLED", evalSeq: 2, evaluationVm: { verdictKind: "pass" } });
@@ -281,7 +281,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     // permit does not override the other rule.
     await setViewport(1280, 800);
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="bidi-controls@1"]');
+      const sel = document.querySelector('select[data-rule-id="direction-overrides@1"]');
       sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
@@ -290,7 +290,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       "F01 live refusal shift to Invisible characters",
     );
     assert.equal(
-      await cdp.evaluate("document.querySelector('[data-rule-row=\"bidi-controls@1\"] .itd-rule-effect')?.textContent"),
+      await cdp.evaluate("document.querySelector('[data-rule-row=\"direction-overrides@1\"] .itd-rule-effect')?.textContent"),
       "Permits these characters.",
     );
     const f01BidiOff = await captureNormalizedDom();
@@ -496,7 +496,7 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     // Live toggle off Direction controls & Invisible characters on dense-pasted-excerpt -> Accepted with repairs
     await setViewport(1280, 800);
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="bidi-controls@1"]');
+      const sel = document.querySelector('select[data-rule-id="direction-overrides@1"]');
       sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);

@@ -210,7 +210,7 @@ fn flores_slice(files: &[&str], per_file_limit: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
-const CUSTOM_TP1_PIN: &str = "tp1:u18.0r1:any:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,excessive-marks@1=reject,graphemes=..200,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:2cb5d039a48ff7a5";
+const CUSTOM_TP1_PIN: &str = "tp1:u18.0r1:any:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,graphemes=..200,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject:9112864ecd0ba58b";
 
 fn custom_policy_a() -> Policy {
     PolicyBuilder::new(EDITION)
@@ -441,8 +441,8 @@ fn budget_worker() {
 const BUDGETS: &[(&str, u64, u64)] = &[
     ("policy_build_first", 91_000, 11),
     ("policy_build_repeat", 15_000, 4),
-    ("policy_build_second", 100_000, 8),
-    ("policy_parse_tp1", 122_000, 10),
+    ("policy_build_second", 105_000, 8),
+    ("policy_parse_tp1", 130_000, 10),
     ("clean_ascii_admit", 198_000, 0),
     ("clean_ascii_review", 230_000, 0),
     ("finnish_self_admit", 33_000, 0),

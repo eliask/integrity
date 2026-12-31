@@ -220,15 +220,15 @@ A policy holds no preset. `prose`, `label` and `source` are expansions that a bu
 
 - **`prose`**
   - **`repair`.** `cr`, `line-end-whitespace`, `non-nfc`, `paste-debris`
-  - **`reject`.** `bidi-controls`, `controls-except-tab-lf`, `detached-marks`, `excessive-marks`, `ideographic-space`, `invisibles`, `nonstandard-separators`, `object-replacements`, `private-use`, `replacement-characters`, `tag-payloads`, `unassigned`
+  - **`reject`.** `controls-except-tab-lf`, `detached-marks`, `direction-embeddings`, `direction-isolates`, `direction-overrides`, `excessive-marks`, `invisibles`, `nonstandard-separators`, `object-replacements`, `private-use`, `replacement-characters`, `tag-payloads`, `unassigned`
 - **`label`**
   - **`repair`.** `apostrophe-variants`, `controls-except-lf`, `cr`, `hyphen-variants`, `ideographic-space`, `latin-ligatures`, `non-nfc`, `outer-whitespace`, `paste-debris`, `repeated-spaces`, `soft-hyphens`, `space-variants`, `word-joiners`
-  - **`reject`.** `bidi-controls`, `blank`, `blank-substitutes`, `detached-marks`, `direction-marks`, `excessive-marks`, `invisibles`, `line-breaks`, `mixed-script-words`, `nonstandard-separators`, `object-replacements`, `private-use`, `replacement-characters`, `styled-alphanumerics`, `tag-payloads`, `unassigned`
+  - **`reject`.** `blank`, `blank-substitutes`, `detached-marks`, `direction-embeddings`, `direction-isolates`, `direction-marks`, `direction-overrides`, `excessive-marks`, `invisibles`, `line-breaks`, `mixed-script-words`, `nonstandard-separators`, `object-replacements`, `private-use`, `replacement-characters`, `styled-alphanumerics`, `tag-payloads`, `unassigned`
 - **`source`**
   - **`repair`.** none
-  - **`reject`.** `bidi-controls`, `blank-substitutes`, `direction-marks`, `ideographic-space`, `invisibles`, `nonstandard-separators`, `object-replacements`, `soft-hyphens`, `source-controls`, `tag-payloads`, `unassigned`, `word-joiners`
+  - **`reject`.** `blank-substitutes`, `direction-embeddings`, `direction-isolates`, `direction-marks`, `direction-overrides`, `ideographic-space`, `invisibles`, `nonstandard-separators`, `object-replacements`, `soft-hyphens`, `source-controls`, `tag-payloads`, `unassigned`, `word-joiners`
 
-Spelled out, `prose` with `any` is 419 bytes, `label` with `any` is 730, and `source` with `any` is 336.
+Spelled out, `prose` with `any` is 483 bytes, `label` with `any` is 794, and `source` with `any` is 400.
 
 ## Short forms
 
@@ -265,7 +265,7 @@ There is no checksum and no spelling check: the expansion is written canonically
 - `any:emoji=reject:0123456789abcdef`: `UnexpectedChecksum` at `[17,33)` `0123456789abcdef`. A checksum belongs only to a pinned string.
 - `prose:any:cr=reject:bom=strip`: `InvalidSyntax` at `[0,29)`, the whole input. Four sections.
 - `prose@9:any`: `UnknownId` at `[0,7)` `prose@9`. An unknown preset version.
-- `any:emoji=reject,bidi-controls=reject,emoji=permit`: `Duplicate` at `[38,50)` `emoji=permit`. Two settings for one rule.
+- `any:emoji=reject,direction-overrides=reject,emoji=permit`: `Duplicate` at `[44,56)` `emoji=permit`. Two settings for one rule.
 - `any:emoji=reject,emoji@1=reject`: `Duplicate` at `[17,31)` `emoji@1=reject`. Bare and explicit version of one rule family.
 - `any:emoji=reject,emoji@2=reject`: `Duplicate` at `[17,31)` `emoji@2=reject`. Two versions of one rule family.
 - `latin-text+latin-text@1`: `Duplicate` at `[11,23)` `latin-text@1`. Bare and explicit version of one pack family.

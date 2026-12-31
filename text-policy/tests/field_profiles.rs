@@ -132,7 +132,7 @@ fn library_refusal_display_uses_inspection_names_or_code_points() {
     let scalar = '\u{202E}';
     let profile_bidi = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .build()
         .unwrap();
     let refused_bidi = refuse(&profile_bidi, "\u{202E}");
@@ -141,11 +141,14 @@ fn library_refusal_display_uses_inspection_names_or_code_points() {
         .describe(Edition::U18)
         .to_string();
     if cfg!(feature = "scalar-names") {
-        assert_eq!(bidi_msg, "bidi-controls matched RIGHT-TO-LEFT OVERRIDE");
+        assert_eq!(
+            bidi_msg,
+            "direction-overrides matched RIGHT-TO-LEFT OVERRIDE"
+        );
     } else {
         assert_eq!(
             bidi_msg,
-            format!("bidi-controls matched U+{:04X}", u32::from(scalar))
+            format!("direction-overrides matched U+{:04X}", u32::from(scalar))
         );
     }
 
@@ -1084,10 +1087,12 @@ fn frozen_profiles_have_exact_ordered_rules() {
 
     let prose_rules = PresetId::PROSE.expansion().to_vec();
     let expected_prose = vec![
-        (RuleId::BIDI_CONTROLS, Reject),
         (RuleId::CONTROLS_EXCEPT_TAB_LF, Reject),
         (RuleId::CR, Repair),
         (RuleId::DETACHED_MARKS, Reject),
+        (RuleId::DIRECTION_EMBEDDINGS, Reject),
+        (RuleId::DIRECTION_ISOLATES, Reject),
+        (RuleId::DIRECTION_OVERRIDES, Reject),
         (RuleId::EXCESSIVE_MARKS, Reject),
         (RuleId::IDEOGRAPHIC_SPACE, Reject),
         (RuleId::INVISIBLES, Reject),
@@ -1106,13 +1111,15 @@ fn frozen_profiles_have_exact_ordered_rules() {
     let label_rules = PresetId::LABEL.expansion().to_vec();
     let expected_label = vec![
         (RuleId::APOSTROPHE_VARIANTS, Repair),
-        (RuleId::BIDI_CONTROLS, Reject),
         (RuleId::BLANK_SUBSTITUTES, Reject),
         (RuleId::BLANK, Reject),
         (RuleId::CONTROLS_EXCEPT_LF, Repair),
         (RuleId::CR, Repair),
         (RuleId::DETACHED_MARKS, Reject),
+        (RuleId::DIRECTION_EMBEDDINGS, Reject),
+        (RuleId::DIRECTION_ISOLATES, Reject),
         (RuleId::DIRECTION_MARKS, Reject),
+        (RuleId::DIRECTION_OVERRIDES, Reject),
         (RuleId::EXCESSIVE_MARKS, Reject),
         (RuleId::HYPHEN_VARIANTS, Repair),
         (RuleId::IDEOGRAPHIC_SPACE, Repair),
@@ -1139,9 +1146,11 @@ fn frozen_profiles_have_exact_ordered_rules() {
 
     let source_rules = PresetId::SOURCE.expansion().to_vec();
     let expected_source = vec![
-        (RuleId::BIDI_CONTROLS, Reject),
         (RuleId::BLANK_SUBSTITUTES, Reject),
+        (RuleId::DIRECTION_EMBEDDINGS, Reject),
+        (RuleId::DIRECTION_ISOLATES, Reject),
         (RuleId::DIRECTION_MARKS, Reject),
+        (RuleId::DIRECTION_OVERRIDES, Reject),
         (RuleId::IDEOGRAPHIC_SPACE, Reject),
         (RuleId::INVISIBLES, Reject),
         (RuleId::NONSTANDARD_SEPARATORS, Reject),

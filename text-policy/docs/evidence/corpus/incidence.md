@@ -36,7 +36,7 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | Sentences | 997 | 997 | 997 | 997 | 997 | 997 | 997 | 997 |
 | `rule/tag-payloads@1` | · | · | · | · | · | · | · | · |
 | `rule/emoji@1` | · | · | · | · | · | · | · | · |
-| `rule/bidi-controls@1` | · | · | · | · | · | · | · | · |
+| `rule/direction-overrides@1` | · | · | · | · | · | · | · | · |
 | `rule/direction-marks@1` | · | · | · | · | · | · | · | · |
 | `rule/invisibles@1` | · | · | 2 | 34 | · | · | 7 | · |
 | `rule/controls@1` | · | · | · | · | · | · | · | · |
@@ -69,6 +69,8 @@ Sentences with at least one match, per thousand sentences. A dot means none.
 | `rule/replacement-characters@1` | · | · | · | · | · | · | · | · |
 | `rule/apostrophe-variants@1` | · | · | · | · | · | · | · | · |
 | `rule/ideographic-space@1` | · | · | · | · | · | · | · | · |
+| `rule/direction-isolates@1` | · | · | · | · | · | · | · | · |
+| `rule/direction-embeddings@1` | · | · | · | · | · | · | · | · |
 | `repertoire/arabic-script@1` | 1000 | 1000 | 1000 | 768 | 52 | 1000 | 1000 | 1000 |
 | `repertoire/cyrillic-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 | 1000 |
 | `repertoire/east-asian-text@1` | 1000 | 1000 | 1000 | 1000 | 1000 | 111 | 1000 | 1000 |
@@ -144,7 +146,7 @@ Sixty-one short texts written for this project test what rules do with mathemati
 | `joining/hindi-zwj` | `exempt/invisibles@1/virama-joiner` |
 | `joining/hindi-zwnj` | `exempt/invisibles@1/virama-joiner` |
 | `joining/emoji-zwj` | `emoji@1`, `exempt/invisibles@1/emoji-sequence` |
-| `joining/flag-tags` | `emoji@1`, `exempt/invisibles@1/emoji-sequence` (6) |
+| `joining/flag-tags` | `emoji@1`, `exempt/invisibles@1/emoji-sequence` |
 | `joining/thai-zwsp` | `exempt/invisibles@1/word-break-zwsp` |
 | `joining/khmer-zwsp` | `exempt/invisibles@1/word-break-zwsp` |
 | `joining/variation-pair` | `exempt/invisibles@1/registered-variation` (2) |
@@ -158,12 +160,12 @@ Sixty-one short texts written for this project test what rules do with mathemati
 | `words/japanese-latin` | none |
 | `altered/cyrillic-a` | `mixed-script-words@1` |
 | `altered/zwsp-command` | `invisibles@1`, `paste-debris@1` |
-| `altered/rlo-filename` | `bidi-controls@1`, `invisibles@1` |
+| `altered/rlo-filename` | `direction-overrides@1` |
 | `altered/bell` | `controls@1`, `controls-except-tab-lf@1`, `controls-except-lf@1`, `source-controls@1` |
 | `altered/mixed-digits` | none |
 | `altered/zalgo` | `non-nfc@1`, `excessive-marks@1` |
 | `altered/trailing-spaces` | `line-end-whitespace@1`, `outer-whitespace@1`, `repeated-spaces@1` |
-| `altered/tag-payload` | `tag-payloads@1`, `invisibles@1` |
+| `altered/tag-payload` | `tag-payloads@1` |
 | `altered/noncharacter` | `unassigned@1` |
 | `altered/unregistered-vs` | `invisibles@1` |
 | `altered/latin-zwsp` | `invisibles@1`, `paste-debris@1` |
@@ -320,12 +322,12 @@ For the project fixtures, the table gives the decisions of both fields with any 
 | `words/japanese-latin` | passes | passes | names: `No warnings · Katakana and Latin text` |
 | `altered/cyrillic-a` | passes | refuses: `mixed-script-words@1` | warns: `Mixed-script word: p[<0430>]ypal · Cyrillic U+0430` |
 | `altered/zwsp-command` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Hidden spacing: U+200B` |
-| `altered/rlo-filename` | refuses: `bidi-controls@1`, `invisibles@1` | refuses: `bidi-controls@1`, `invisibles@1` | warns: `Direction override: U+202E` |
+| `altered/rlo-filename` | refuses: `direction-overrides@1` | refuses: `direction-overrides@1` | warns: `Direction override: U+202E` |
 | `altered/bell` | refuses: `controls-except-tab-lf@1` | refuses: `controls-except-lf@1` | warns: `Control character: U+0007 CONTROL` |
 | `altered/mixed-digits` | passes | passes | names: `No warnings · Latin and Arabic/Thaana/Yezidi text` |
 | `altered/zalgo` | refuses: `excessive-marks@1` | refuses: `excessive-marks@1` | warns: `Excessive combining marks: U+0301 U+0302 U+0303 U+0304 U+0306 U+0307 U+0308 U+030A` |
 | `altered/trailing-spaces` | repairs `line-end-whitespace@1` | repairs `outer-whitespace@1` | names: `No warnings · Latin text` |
-| `altered/tag-payload` | refuses: `tag-payloads@1`, `invisibles@1` | refuses: `tag-payloads@1`, `invisibles@1` | warns: `Hidden tag characters: 3 spell hidden text` |
+| `altered/tag-payload` | refuses: `tag-payloads@1` | refuses: `tag-payloads@1` | warns: `Hidden tag characters: 3 spell hidden text` |
 | `altered/noncharacter` | refuses: `unassigned@1` | refuses: `unassigned@1` | warns: `Unassigned character: U+FDD0 NONCHARACTER` |
 | `altered/unregistered-vs` | refuses: `invisibles@1` | refuses: `invisibles@1` | warns: `Unexplained variation selectors: U+FE0F` |
 | `altered/latin-zwsp` | repairs `paste-debris@1` | repairs `paste-debris@1` | warns: `Hidden spacing: U+200B` |

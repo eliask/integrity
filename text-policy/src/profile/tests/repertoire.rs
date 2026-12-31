@@ -967,8 +967,8 @@ fn repertoire_delegates_only_when_policy_governs_class() {
             .unwrap()
     };
 
-    let bidi = single_rule(RuleId::BIDI_CONTROLS);
-    assert_rule_only(&bidi, "a\u{202E}b", RuleId::BIDI_CONTROLS);
+    let bidi = single_rule(RuleId::DIRECTION_OVERRIDES);
+    assert_rule_only(&bidi, "a\u{202E}b", RuleId::DIRECTION_OVERRIDES);
     for ch in ['\u{180E}', '\u{E0061}', '\u{0007}'] {
         assert_outside(&bidi, &format!("a{ch}b"), ch);
     }

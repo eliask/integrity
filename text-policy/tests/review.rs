@@ -712,13 +712,13 @@ fn counts_locations_not_rule_matches() {
             (Reason::Tab, 1)
         ]
     );
-    // Raw matches: invisibles matches every ZWSP and the RLO.
+    // Raw matches: invisibles matches every ZWSP, and the RLO is direction-overrides' alone.
     let rules: Vec<_> = review.rule_counts().filter(|&(_, n)| n > 0).collect();
     assert_eq!(
         rules,
         [
-            (RuleId::BIDI_CONTROLS, 1),
-            (RuleId::INVISIBLES, 151),
+            (RuleId::DIRECTION_OVERRIDES, 1),
+            (RuleId::INVISIBLES, 150),
             (RuleId::PASTE_DEBRIS, 150)
         ]
     );
@@ -871,13 +871,13 @@ fn tag_runs_are_marked_without_their_visible_base() {
         (tags.text(), tags.length(), tags.is_truncated()),
         ("xxxxx", 5, false)
     );
-    // A valid flag followed by more tags: the whole tag run, without the black flag.
+    // A valid flag followed by more tags: the tags after the flag, which shows as England's.
     let text = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}\u{E0069}\u{E0067}";
     let review = string(text);
     let location = &review.locations().items()[0];
     assert_eq!(location.reason(), Reason::TagPayload);
     assert!(!text[location.location()].contains('\u{1F3F4}'));
-    assert_eq!(location.tags().unwrap().text(), "gbengig");
+    assert_eq!(location.tags().unwrap().text(), "ig");
     // A valid flag is an emoji.
     assert_reasons(
         "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",

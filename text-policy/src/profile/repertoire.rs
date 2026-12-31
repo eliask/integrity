@@ -9,7 +9,8 @@ use crate::matchers::Event;
 use crate::matchers::context::{is_direction_mark, is_line_break};
 use crate::matchers::core::{RuleMachine, RuleSink, ScalarFacts, SharedContext};
 use crate::matchers::{
-    is_hyphen_variant, is_soft_hyphen, space_variants_trigger, word_joiners_trigger,
+    direction_control_rule, is_hyphen_variant, is_soft_hyphen, space_variants_trigger,
+    word_joiners_trigger,
 };
 use crate::policy::RuleTable;
 use crate::range_value;
@@ -1141,7 +1142,9 @@ pub(crate) struct DelegatedClasses {
     pub(crate) ideographic_space: bool,
     pub(crate) line_breaks: bool,
     pub(crate) invisibles: bool,
-    pub(crate) bidi_controls: bool,
+    pub(crate) direction_overrides: bool,
+    pub(crate) direction_isolates: bool,
+    pub(crate) direction_embeddings: bool,
     pub(crate) direction_marks: bool,
     pub(crate) soft_hyphens: bool,
     pub(crate) word_joiners: bool,
@@ -1157,7 +1160,9 @@ impl DelegatedClasses {
         ideographic_space: false,
         line_breaks: false,
         invisibles: false,
-        bidi_controls: false,
+        direction_overrides: false,
+        direction_isolates: false,
+        direction_embeddings: false,
         direction_marks: false,
         soft_hyphens: false,
         word_joiners: false,
@@ -1179,7 +1184,9 @@ impl DelegatedClasses {
             ideographic_space: active(rules, RuleId::IDEOGRAPHIC_SPACE),
             line_breaks: active(rules, RuleId::LINE_BREAKS),
             invisibles: active(rules, RuleId::INVISIBLES),
-            bidi_controls: active(rules, RuleId::BIDI_CONTROLS),
+            direction_overrides: active(rules, RuleId::DIRECTION_OVERRIDES),
+            direction_isolates: active(rules, RuleId::DIRECTION_ISOLATES),
+            direction_embeddings: active(rules, RuleId::DIRECTION_EMBEDDINGS),
             direction_marks: active(rules, RuleId::DIRECTION_MARKS),
             soft_hyphens: active(rules, RuleId::SOFT_HYPHENS),
             word_joiners: active(rules, RuleId::WORD_JOINERS),
@@ -1216,9 +1223,12 @@ pub(crate) fn is_delegated_to_rules_classes(
         && !range_value(edition.tables().prepended_concatenation_marks, scalar)
     {
         return delegated.invisibles
-            || (delegated.bidi_controls
-                && classes.contains(ScalarClasses::BIDI_CONTROL)
-                && !is_direction_mark(scalar))
+            || match direction_control_rule(scalar) {
+                Some(RuleId::DIRECTION_OVERRIDES) => delegated.direction_overrides,
+                Some(RuleId::DIRECTION_ISOLATES) => delegated.direction_isolates,
+                Some(RuleId::DIRECTION_EMBEDDINGS) => delegated.direction_embeddings,
+                _ => false,
+            }
             || (delegated.direction_marks && is_direction_mark(scalar))
             || (delegated.soft_hyphens && is_soft_hyphen(scalar))
             || (delegated.word_joiners && word_joiners_trigger(scalar))

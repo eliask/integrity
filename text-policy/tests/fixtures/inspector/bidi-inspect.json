@@ -72,8 +72,7 @@
           "possible_bytes": null,
           "reason": "review:direction-override",
           "rules": [
-            "bidi-controls@1",
-            "invisibles@1"
+            "direction-overrides@1"
           ],
           "scalars": {
             "items": [
@@ -110,11 +109,7 @@
     "rules": [
       {
         "matches": 1,
-        "rule": "bidi-controls@1"
-      },
-      {
-        "matches": 1,
-        "rule": "invisibles@1"
+        "rule": "direction-overrides@1"
       }
     ],
     "warnings": 1

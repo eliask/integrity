@@ -353,7 +353,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
       sessionId: "embed-b",
       baseFieldId: "prose",
       initialText: "\\u202Etxt.exe",
-      initialRuleOverrides: { "bidi-controls": "permit" },
+      initialRuleOverrides: { "direction-overrides": "permit" },
     });
     const textB = createMarkedTextView(document.getElementById("mount-b-text"), {
       showControls: false,

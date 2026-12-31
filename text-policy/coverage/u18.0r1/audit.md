@@ -65,14 +65,14 @@ Rules whose matches depend on neighbours, such as `repeated-spaces`, match nothi
 | --- | ---: | ---: | --- |
 | `rule/tag-payloads@1` | 95 | 1 | Cf 95 |
 | `rule/emoji@1` | 1,202 | 79 | So 1,195, Sk 5, Sm 2 |
-| `rule/bidi-controls@1` | 9 | 2 | Cf 9 |
+| `rule/direction-overrides@1` | 2 | 1 | Cf 2 |
 | `rule/direction-marks@1` | 3 | 2 | Cf 3 |
-| `rule/invisibles@1` | 4,189 | 16 | Cn 3,769, Mn 263, Cf 153, Lo 4 |
+| `rule/invisibles@1` | 316 | 18 | Mn 263, Cf 49, Lo 4 |
 | `rule/controls@1` | 65 | 2 | Cc 65 |
 | `rule/controls-except-tab-lf@1` | 63 | 3 | Cc 63 |
 | `rule/controls-except-lf@1` | 64 | 3 | Cc 64 |
 | `rule/styled-alphanumerics@1` | 2,218 | 127 | So 558, Ll 505, Lu 467, Lm 320 |
-| `rule/width-forms@1` | 225 | 7 | Lo 107, Ll 26, Lu 26, Po 18 |
+| `rule/width-forms@1` | 224 | 8 | Lo 106, Ll 26, Lu 26, Po 18 |
 | `rule/private-use@1` | 137,468 | 3 | Co 137,468 |
 | `rule/unassigned@1` | 801,723 | 735 | Cn 801,723 |
 | `rule/object-replacements@1` | 1 | 1 | So 1 |
@@ -98,6 +98,8 @@ Rules whose matches depend on neighbours, such as `repeated-spaces`, match nothi
 | `rule/replacement-characters@1` | 1 | 1 | So 1 |
 | `rule/apostrophe-variants@1` | 0 | 0 |  |
 | `rule/ideographic-space@1` | 1 | 1 | Zs 1 |
+| `rule/direction-isolates@1` | 4 | 1 | Cf 4 |
+| `rule/direction-embeddings@1` | 3 | 1 | Cf 3 |
 | `repertoire/arabic-script@1` | 1,111,657 | 111 | Cn 801,723, Lo 153,241, Co 137,468, So 7,535 |
 | `repertoire/cyrillic-text@1` | 1,111,658 | 89 | Cn 801,723, Lo 153,396, Co 137,468, So 7,535 |
 | `repertoire/east-asian-text@1` | 1,076,973 | 3,094 | Cn 801,723, Co 137,468, Lo 118,666, So 7,533 |
@@ -148,10 +150,12 @@ A relation compares the predicate's population with the rule's population above.
 | `prop/White_Space@1` | 25 | rule | `repeated-spaces@1` | conditional: [whitespace-runs](#mechanisms) |  |
 | `prop/White_Space@1` | 25 | rule | `blank@1` | subset | With the rule's listed blank-looking scalars, such as U+2800 and U+3164. |
 | `prop/White_Space@1` | 25 | rule | `blank@1` | conditional: [whole-field-blank](#mechanisms) |  |
-| `prop/Bidi_Control@1` | 12 | rule | `bidi-controls@1` | superset | The direction marks U+200E, U+200F and U+061C have their own rule. |
-| `prop/Bidi_Control@1` | 12 | rule | `direction-marks@1` | superset | The three direction marks; the other Bidi_Control scalars are bidi-controls@1's. |
-| `prop/gc/Cf@1` | 170 | rule | `invisibles@1` | overlap | U+00AD has its own rule, soft-hyphens@1, and the direction marks theirs, direction-marks@1. |
-| `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | overlap | Includes unassigned default-ignorable code points, which unassigned@1 also matches. U+00AD has its own rule, soft-hyphens@1. |
+| `prop/Bidi_Control@1` | 12 | rule | `direction-overrides@1` | superset | U+202D and U+202E; isolates, embeddings and direction marks have rules of their own. |
+| `prop/Bidi_Control@1` | 12 | rule | `direction-isolates@1` | superset | U+2066 to U+2069; overrides, embeddings and direction marks have rules of their own. |
+| `prop/Bidi_Control@1` | 12 | rule | `direction-embeddings@1` | superset | U+202A, U+202B and U+202C, which closes embeddings and overrides alike; the other Bidi_Control scalars have rules of their own. |
+| `prop/Bidi_Control@1` | 12 | rule | `direction-marks@1` | superset | The three direction marks; the other Bidi_Control scalars are the direction-control rules'. |
+| `prop/gc/Cf@1` | 170 | rule | `invisibles@1` | overlap | U+00AD has its own rule, soft-hyphens@1, every Bidi_Control scalar the direction-control rules and direction-marks@1, and the tag payload scalars tag-payloads@1. |
+| `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | overlap | The unassigned default-ignorable code points are unassigned@1's, and U+00AD has its own rule, soft-hyphens@1. |
 | `prop/Default_Ignorable_Code_Point@1` | 4,174 | rule | `invisibles@1` | conditional: [invisible-contexts](#mechanisms) |  |
 | `prop/Join_Control@1` | 2 | rule | `invisibles@1` | subset |  |
 | `prop/Variation_Selector@1` | 260 | rule | `invisibles@1` | subset |  |
@@ -185,7 +189,7 @@ A relation compares the predicate's population with the rule's population above.
 | `rule/latin-ligatures@1` | 7 | rule | `latin-ligatures@1` | exact | U+FB00 through U+FB06, the Latin ligatures of the Alphabetic Presentation Forms block. |
 | `rule/apostrophe-variants@1` | 0 | rule | `apostrophe-variants@1` | conditional: [letter-neighbours](#mechanisms) | U+00B4, or U+1FFD, between two letters; alone it has no letters beside it and matches nothing. |
 | `rule/word-joiners@1` | 0 | rule | `word-joiners@1` | conditional: [invisible-contexts](#mechanisms) | U+2060 between two visible characters; alone it has no neighbours, so paste-debris@1 matches it. |
-| `rule/width-forms@1` | 225 | rule | `width-forms@1` | exact | The <wide> and <narrow> compatibility forms other than U+3000, which ideographic-space@1 judges in context. |
+| `rule/width-forms@1` | 224 | rule | `width-forms@1` | exact | The <wide> and <narrow> compatibility forms other than U+3000, which ideographic-space@1 judges in context, and U+FFA0 HALFWIDTH HANGUL FILLER, which shows nothing and is invisibles@1's. |
 <!-- END TABLE: coverage-dispositions -->
 
 ## Mechanisms

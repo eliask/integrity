@@ -1407,7 +1407,7 @@ fn subject_words(out: &mut impl Write, subject: Subject) -> fmt::Result {
     }
 }
 
-/// ` at ingress: 2 violations (controls 1; bidi-controls 1)`: where admission
+/// ` at ingress: 2 violations (controls 1; direction-overrides 1)`: where admission
 /// failed, and the exact count of violations per subject. A length limit gives the measured
 /// length and the bound instead, `graphemes: 31, maximum 20`, since it counts once.
 pub(super) fn human_refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
@@ -1419,7 +1419,7 @@ pub(super) fn human_refusal_counts(out: &mut impl Write, refused: &Refused) -> f
     refusal_counts(out, refused)
 }
 
-/// `: 1 place (rule matches: bidi-controls 1; invisibles 1)`, the counts of
+/// `: 1 place (rule matches: controls-except-lf 1; line-end-whitespace 1)`, the counts of
 /// [`human_refusal_counts`]: one character is one place, however many rules it breaks, and the
 /// rule matches are labelled as such. A refusal that kept only its first matches, of several
 /// rules, counts at least the places it knows of.
@@ -1487,7 +1487,7 @@ fn refusal_counts(out: &mut impl Write, refused: &Refused) -> fmt::Result {
     out.write_char(')')
 }
 
-/// `: 5 places (rule matches: bidi-controls 1; line-breaks 3)`: how many places a refusal
+/// `: 5 places (rule matches: direction-overrides 1; line-breaks 3)`: how many places a refusal
 /// lists, the number a reader counts in the lines below, then what each rule matched, worded so
 /// it does not read as the same count. A length limit gives the measured length and the bound,
 /// `graphemes: 31, maximum 20`. A tally that only repeats the place count under one rule is left

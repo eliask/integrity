@@ -116,7 +116,7 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
     // binary, one that is not UTF-8, and a clean line to the old file.
     let permissive = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
         .args(["--print-policy-string", "--policy", "source"])
-        .args(["--permit", "bidi-controls", "--permit", "invisibles"])
+        .args(["--permit", "direction-overrides", "--permit", "invisibles"])
         .output()
         .unwrap();
     std::fs::write(dir.join(".text-policy"), &permissive.stdout).unwrap();
@@ -134,7 +134,7 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
         assert_eq!(out.status.code(), Some(1), "{log}");
         for annotation in [
             "::notice file=.text-policy::This pull request changes .text-policy",
-            "::error file=a.c,line=2,col=12,title=bidi-controls invisibles::",
+            "::error file=a.c,line=2,col=12,title=direction-overrides::",
             "::error file=latin1.c,line=1,col=4,title=encoding::",
             "::warning file=nul.c,title=not checked::git diff records it as binary",
         ] {
@@ -219,7 +219,7 @@ fn a_pull_request_cannot_hide_a_character_in_the_policy_file() {
         assert_eq!(out.status.code(), Some(1), "{log}");
         for annotation in [
             "::notice file=.text-policy::This pull request changes .text-policy",
-            "::error file=.text-policy,line=2,col=4,title=bidi-controls invisibles::U+202E",
+            "::error file=.text-policy,line=2,col=4,title=direction-overrides::U+202E",
         ] {
             assert!(log.contains(annotation), "{annotation}\n{log}");
         }

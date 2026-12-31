@@ -29,7 +29,7 @@ pub struct FieldError {
 /// One finding of a refusal, for the person who typed the value and for logs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldViolation {
-    /// The catalogue ID of the primary reason, such as `bidi-controls` or `limit:max`; key
+    /// The catalogue ID of the primary reason, such as `direction-overrides` or `limit:max`; key
     /// translations by it. `input-too-large` for a value over the input cap, which was not read,
     /// and `no-decision` when a cap or an allocation stopped the check.
     pub id: String,
@@ -322,7 +322,7 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "1:4 (bytes 4-5): contains a line break (U+000A LINE FEED (LF)) after 'Ad\u{00E4}' [line-breaks@1]\n\
-             2:3 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al' on line 2 [bidi-controls@1]"
+             2:3 (bytes 7-10): contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al' on line 2 [direction-overrides@1]"
         );
         assert!(!error.violations()[1].next_step.is_empty());
         let error = field.admit("").expect_err("required");

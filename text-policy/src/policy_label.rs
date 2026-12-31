@@ -26,10 +26,10 @@ pub(crate) enum Detail {
 ///
 /// - the preset whose rules it has exactly, such as `prose`;
 /// - `prose, modified`, for the preset it differs from in at most three rules, when it keeps
-///   more of that preset's rules than it changes: `--reject bidi-controls` alone is a selected
+///   more of that preset's rules than it changes: `--reject direction-overrides` alone is a selected
 ///   check, not `source` with three rules permitted;
 /// - `Selected checks (2 rules)`, or with [`Detail::Full`] and at most three rules
-///   `Selected checks (rejects bidi-controls)`;
+///   `Selected checks (rejects direction-overrides)`;
 /// - `Writing systems only (latin-text)`;
 /// - `Length only (1 to 40 graphemes)`;
 /// - `No field restrictions`.

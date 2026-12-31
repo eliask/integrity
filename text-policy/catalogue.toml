@@ -174,7 +174,7 @@ kind = "negative"
 text = "/* \u202E } if (admin) */"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "bidi-controls@1"
+expect_rule = "direction-overrides@1"
 expect_span = [3, 6]
 note = "Refuses the override that makes code read differently from how it compiles."
 
@@ -401,7 +401,7 @@ expect_span = [0, 4]
 note = "Excludes U+20BB7 outside the three Han source lists."
 
 # ---------------------------------------------------------------------------
-# Rules (all 31 RuleId::ALL in core@1 matcher priority order)
+# Rules (all 37 RuleId::ALL in core@1 matcher priority order)
 # ---------------------------------------------------------------------------
 
 [[rules]]
@@ -505,47 +505,47 @@ expect_span = [3, 7]
 note = "Rejects RGI emoji."
 
 [[rules]]
-id = "bidi-controls@1"
-title = "Direction controls"
-summary = "Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. Direction marks have a separate rule."
-next_step = "Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
-noun = "a direction control"
-found = "contains a direction control"
-description = "Embeddings, overrides, isolates and their terminators: Bidi_Control other than the direction marks U+200E, U+200F and U+061C"
+id = "direction-overrides@1"
+title = "Direction overrides"
+summary = "Characters that force the text after them to display in one direction, letters included, so a name ending in .exe can appear to end in .png and code can read differently from how it runs."
+next_step = "Remove the override: right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
+noun = "a direction override"
+found = "contains a direction override"
+description = "U+202D LEFT-TO-RIGHT OVERRIDE and U+202E RIGHT-TO-LEFT OVERRIDE"
 location = "Each matched scalar"
 witness = 'a\u{202E}b'
 witness_span = [1, 4]
-docs_data = "Unicode 18.0.0"
+docs_data = "Fixed scalar set"
 doc_target = "text-policy/docs/policies.md#bidirectional-controls"
 
 [[rules.examples]]
-id = "bidi-arabic-pass"
+id = "direction-overrides-arabic-pass"
 label = "Positive: natural right-to-left Arabic letters"
 kind = "positive"
 text = "\u0645\u0631\u062D\u0628\u0627"
 expect_verdict = "pass"
 expect_accepted = "\u0645\u0631\u062D\u0628\u0627"
-note = "Natural RTL script letters pass without Bidi_Control formatting marks."
+note = "Right-to-left letters display in their direction without any control."
 
 [[rules.examples]]
-id = "bidi-mark-pass"
-label = "Positive: a right-to-left mark is not a direction control"
+id = "direction-overrides-embedding-pass"
+label = "Positive: an embedding is not an override"
 kind = "positive"
-text = "a\u200Fb"
+text = "\u05D4 \u202A%s\u202C"
 expect_verdict = "pass"
-expect_accepted = "a\u200Fb"
-note = "Direction marks have their own rule."
+expect_accepted = "\u05D4 \u202A%s\u202C"
+note = "Embeddings and their closing U+202C have their own rule, so admitting them leaves overrides refused."
 
 [[rules.examples]]
-id = "bidi-rlo-refuse"
-label = "Negative: right-to-left override in filename"
+id = "direction-overrides-rlo-refuse"
+label = "Negative: right-to-left override in a file name"
 kind = "negative"
 text = "\u202Etxt.exe"
 expect_verdict = "refuse"
 expect_refusal = "rule"
-expect_rule = "bidi-controls@1"
+expect_rule = "direction-overrides@1"
 expect_span = [0, 3]
-note = "Refuses U+202E override."
+note = "Refuses U+202E, which shows this name reversed, as exe.txt."
 
 [[rules]]
 id = "direction-marks@1"
@@ -597,12 +597,12 @@ note = "A leading mark can turn the first paragraph around in a viewer, so a rev
 [[rules]]
 id = "invisibles@1"
 title = "Invisible characters"
-summary = "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule."
+summary = "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens, direction marks and controls, and hidden tag text have rules of their own."
 next_step = "Remove the invisible character; if it is inside a word, retyping the word removes it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
 noun = "an invisible character"
 found = "contains an invisible character"
-description = "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala and other documented joiners before a virama, a Persian suffix after a number, a joined form at a word's start or end, and Arabic and documented Indic ligature control), Hebrew meteg, canonical-order CGJ, the Mongolian vowel separator before a word-final A or E, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own"
-location = "Each matched scalar; a run of tag payload scalars inside one grapheme cluster counts as one"
+description = "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks and direction controls (Bidi_Control), tag payload scalars, unassigned code points, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala and other documented joiners before a virama, a Persian suffix after a number, a joined form at a word's start or end, and Arabic and documented Indic ligature control), Hebrew meteg, canonical-order CGJ, the Mongolian vowel separator before a word-final A or E, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own"
+location = "Each matched scalar"
 witness = 'a\u{200B}b'
 witness_span = [1, 4]
 docs_data = "Unicode 18.0.0, Emoji 18.0, CLDR 49"
@@ -905,7 +905,7 @@ summary = "Fullwidth and halfwidth letters, digits, punctuation and katakana, wh
 next_step = "Replace the fullwidth or halfwidth characters with their ordinary forms."
 noun = "a fullwidth or halfwidth character"
 found = "contains a fullwidth or halfwidth character"
-description = "Scalars whose compatibility decomposition is tagged <wide> or <narrow>, except U+3000 IDEOGRAPHIC SPACE"
+description = "Scalars whose compatibility decomposition is tagged <wide> or <narrow>, except U+3000 IDEOGRAPHIC SPACE and U+FFA0 HALFWIDTH HANGUL FILLER, which shows nothing and is an invisible character"
 location = "Each matched scalar"
 witness = 'a\u{FF41}'
 witness_span = [1, 4]
@@ -2018,6 +2018,74 @@ expect_refusal = "rule"
 expect_rule = "source-controls@1"
 expect_span = [8, 9]
 note = "Only a form feed that is the whole of its line passes; anything beside it makes it an unexplained control."
+
+[[rules]]
+id = "direction-isolates@1"
+title = "Direction isolates"
+summary = "Characters that set a span of text apart with its own direction, and the character that closes it. A whole span can move, so code can read differently from how it runs; programs that format messages add them themselves."
+next_step = "Remove the isolate and its closing character: a program that formats a message adds them where a value needs them. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
+noun = "a direction isolate"
+found = "contains a direction isolate"
+description = "U+2066 LEFT-TO-RIGHT ISOLATE, U+2067 RIGHT-TO-LEFT ISOLATE, U+2068 FIRST STRONG ISOLATE and U+2069 POP DIRECTIONAL ISOLATE"
+location = "Each matched scalar"
+witness = 'a\u{2067}b'
+witness_span = [1, 4]
+docs_data = "Fixed scalar set"
+doc_target = "text-policy/docs/policies.md#bidirectional-controls"
+
+[[rules.examples]]
+id = "direction-isolates-mark-pass"
+label = "Positive: a right-to-left mark is not an isolate"
+kind = "positive"
+text = "a\u200Fb"
+expect_verdict = "pass"
+expect_accepted = "a\u200Fb"
+note = "Direction marks have their own rule."
+
+[[rules.examples]]
+id = "direction-isolates-early-return-refuse"
+label = "Negative: the Trojan Source early return"
+kind = "negative"
+text = "''' then \u2067''' ;return"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "direction-isolates@1"
+expect_span = [9, 12]
+note = "Refuses U+2067, which shows the docstring's end as then return; ''' so the return looks like part of the comment."
+
+[[rules]]
+id = "direction-embeddings@1"
+title = "Direction embeddings"
+summary = "Characters that open a span of text in one direction, and the character that closes it, an older way to set a placeholder's direction in translations. In code a single one can reorder what is shown, so 1 - 2 reads as 2 - 1."
+next_step = "Remove the embedding and its closing character: in new text a direction mark beside the placeholder, or the program that formats the message, sets its direction. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it."
+noun = "a direction embedding"
+found = "contains a direction embedding"
+description = "U+202A LEFT-TO-RIGHT EMBEDDING, U+202B RIGHT-TO-LEFT EMBEDDING and U+202C POP DIRECTIONAL FORMATTING, which closes an embedding or an override"
+location = "Each matched scalar"
+witness = 'a\u{202B}b'
+witness_span = [1, 4]
+docs_data = "Fixed scalar set"
+doc_target = "text-policy/docs/policies.md#bidirectional-controls"
+
+[[rules.examples]]
+id = "direction-embeddings-override-pass"
+label = "Positive: an override is not an embedding"
+kind = "positive"
+text = "a\u202Eb"
+expect_verdict = "pass"
+expect_accepted = "a\u202Eb"
+note = "Overrides have their own rule."
+
+[[rules.examples]]
+id = "direction-embeddings-digits-refuse"
+label = "Negative: an embedding around a subtraction"
+kind = "negative"
+text = "x = \u202B1 - 2\u202C;"
+expect_verdict = "refuse"
+expect_refusal = "rule"
+expect_rule = "direction-embeddings@1"
+expect_span = [4, 7]
+note = "Refuses U+202B, which shows 1 - 2 as 2 - 1; the closing U+202C is refused too."
 
 # ---------------------------------------------------------------------------
 # Reasons of a refusal or a failed call that are not a rule. A rule's reason uses the rule's own

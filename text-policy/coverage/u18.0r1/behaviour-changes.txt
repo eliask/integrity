@@ -735,3 +735,27 @@ field/source@1:latin-text@1 texts=8a855f8bae1c FIELDS-FIXES-2: catalogue example
 refusal/source@1:latin-text@1 scalars=35f1b86000e0 FIELDS-FIXES-2: U+3000 outside East Asian text is refused by ideographic-space instead of nonstandard-separators
 refusal/source@1:latin-text@1 contexts=32b91dffd216 FIELDS-FIXES-2: U+3000 outside East Asian text is refused by ideographic-space instead of nonstandard-separators
 refusal/source@1:latin-text@1 texts=0a8f8d62f6f9 FIELDS-FIXES-2: catalogue examples joined the probe texts; source refuses U+3000 outside East Asian text under ideographic-space
+rule/direction-overrides@1 scalars=ca76d47679a5 contexts=0da5ba0cf254 texts=0c0be4667bfb spellings=e3b0c44298fc CORRECT-LAYERS: new rule, U+202D and U+202E of the former bidi-controls@1; its own catalogue examples join the texts
+rule/direction-marks@1 texts=9768f576c026 CORRECT-LAYERS: the direction-control examples in the probe texts changed
+rule/invisibles@1 scalars=47a4af4e48e8 contexts=2d6d6076ecef texts=8671c61b23ac CORRECT-LAYERS: no longer matches the direction controls, tag payload scalars or unassigned code points, which their own rules own
+rule/width-forms@1 scalars=af822e0591c7 contexts=e63ece57deb9 CORRECT-LAYERS: no longer matches U+FFA0 HALFWIDTH HANGUL FILLER, which invisibles@1 owns
+rule/direction-isolates@1 scalars=7e9dcb5c3751 contexts=77d03a817c09 texts=4f19e45be7eb spellings=e3b0c44298fc CORRECT-LAYERS: new rule, U+2066 to U+2069 of the former bidi-controls@1; its own catalogue examples join the texts
+rule/direction-embeddings@1 scalars=d510c3219fee contexts=217ba49bbde7 texts=a778ec36fea6 spellings=e3b0c44298fc CORRECT-LAYERS: new rule, U+202A, U+202B and U+202C of the former bidi-controls@1; its own catalogue examples join the texts
+repertoire/arabic-script@1 texts=e62329ecf482 CORRECT-LAYERS: the direction-control examples in the probe texts changed
+repertoire/cyrillic-text@1 texts=fe3e1c163017 CORRECT-LAYERS: the direction-control examples in the probe texts changed
+repertoire/east-asian-text@1 texts=3929a61f009a CORRECT-LAYERS: the direction-control examples in the probe texts changed
+repertoire/greek-text@1 texts=18bdf374d637 CORRECT-LAYERS: the direction-control examples in the probe texts changed
+repertoire/latin-text@1 texts=cd604a22d97c CORRECT-LAYERS: the direction-control examples in the probe texts changed
+review texts=aa4944cec5ea CORRECT-LAYERS: the direction-control examples in the probe texts changed
+field/label@1:any texts=3be0fc90e818 CORRECT-LAYERS: the direction-control examples in the probe texts changed
+refusal/label@1:any scalars=30ddd202f145 contexts=5a574697b1ac texts=a93c8a6b2556 CORRECT-LAYERS: direction controls, tag payloads, unassigned default-ignorables and U+FFA0 each refused by one rule instead of two; probe texts changed
+field/label@1:latin-text@1 texts=4c90a6618fdf CORRECT-LAYERS: the direction-control examples in the probe texts changed
+refusal/label@1:latin-text@1 scalars=6e45dd01788e contexts=8c11d972fe81 texts=dbcf12a391cf CORRECT-LAYERS: direction controls, tag payloads, unassigned default-ignorables and U+FFA0 each refused by one rule instead of two; probe texts changed
+field/source@1:any texts=d263a7344547 CORRECT-LAYERS: the direction-control examples in the probe texts changed
+refusal/source@1:any scalars=752e44dec281 contexts=436281f76634 texts=db297c45066f CORRECT-LAYERS: direction controls, tag payloads and unassigned default-ignorables each refused by one rule instead of two; probe texts changed
+field/source@1:latin-text@1 texts=cff00e1a6305 CORRECT-LAYERS: the direction-control examples in the probe texts changed
+refusal/source@1:latin-text@1 scalars=22c78a13aebf contexts=7c19c0c6bb81 texts=968fea9b7de8 CORRECT-LAYERS: direction controls, tag payloads and unassigned default-ignorables each refused by one rule instead of two; probe texts changed
+field/prose@1:any texts=ab3ad3242718 CORRECT-LAYERS: the direction-control examples in the probe texts changed
+refusal/prose@1:any scalars=e0282423f8a6 contexts=32ffc55eaa25 texts=7070a1523ad6 CORRECT-LAYERS: direction controls, tag payloads and unassigned default-ignorables each refused by one rule instead of two; probe texts changed
+field/prose@1:latin-text@1 texts=20a2524004aa CORRECT-LAYERS: the direction-control examples in the probe texts changed
+refusal/prose@1:latin-text@1 scalars=9ae3abddcc5c contexts=1fcacb2319b8 texts=ed80ae182e4e CORRECT-LAYERS: direction controls, tag payloads and unassigned default-ignorables each refused by one rule instead of two; probe texts changed

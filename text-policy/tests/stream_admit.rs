@@ -675,16 +675,14 @@ fn streaming_seg_check_matches_check_segmentation_edge_cases() {
         &[(std::slice::from_ref(&(4..16)), '\u{200B}')],
     );
 
-    // 4. Left-touching edit before an after-cluster conflict (het/joiners_3way pattern):
-    //    edited scalar of the second conflict must be U+200C, not U+2060.
+    // 4. Left-touching edits (het/joiners_3way pattern): the conflict is the first cluster's.
+    //    Deleting a U+2060 before a U+200C only moves the non-joiner into the cluster before it,
+    //    a boundary the check does not compare, so the later ones add no conflict.
     let joiners = "\u{200C}\u{200D}\u{2060}".repeat(3);
     check_case(
         "joiners_3way_edited_scalar",
         &joiners,
-        &[
-            (std::slice::from_ref(&(0..6)), '\u{200C}'),
-            (&[3..6, 9..15, 18..24], '\u{200C}'),
-        ],
+        &[(std::slice::from_ref(&(0..6)), '\u{200C}')],
     );
 }
 
