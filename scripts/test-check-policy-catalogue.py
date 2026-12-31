@@ -149,8 +149,8 @@ class PolicyCatalogueTests(unittest.TestCase):
                     dst.write_text("", encoding="utf-8")
             ui = tmp_root / "web/debugger/ui.mjs"
             ui.parent.mkdir(parents=True, exist_ok=True)
-            ui.write_text('const t = "Direction controls";\n', encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "Direction controls"):
+            ui.write_text('const t = "Direction overrides";\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Direction overrides"):
                 MOD.validate_and_render(tmp_root)
 
 
