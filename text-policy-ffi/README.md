@@ -55,9 +55,9 @@ print(found.scalars["items"][1])
 ```
 
 ```text
-tp1:u18.0r1:any:apostrophe-variants@1=re ... :422f96dd5f289620
+tp1:u18.0r1:any:apostrophe-variants@1=re ... :110518520504d3a5
 accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
-refuse 2 direction-overrides@1 {'kind': 'exact', 'span': [4, 5]}
+refuse 1 direction-overrides@1 {'kind': 'exact', 'span': [4, 5]}
 RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the override: right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
 inspection-experimental-3 [4, 1] 6
 {'category': 'Lu', 'scalar': 67, 'script_set': 0, 'white_space': False}
@@ -122,9 +122,9 @@ console.log(found.scalars.items[1]);
 ```
 
 ```text
-tp1:u18.0r1:any:apostrophe-variants@1=re ... :422f96dd5f289620
+tp1:u18.0r1:any:apostrophe-variants@1=re ... :110518520504d3a5
 accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
-refuse 2 direction-overrides@1 { kind: 'exact', span: [ 4, 5 ] }
+refuse 1 direction-overrides@1 { kind: 'exact', span: [ 4, 5 ] }
 RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the override: right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
 inspection-experimental-3 [ 4, 1 ] 6
 { category: 'Lu', scalar: 67, script_set: 0, white_space: false }
