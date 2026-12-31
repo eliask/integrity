@@ -4,7 +4,7 @@ The command-line and CI recipes assume `text-inspect` is on `PATH` (build it wit
 
 ## Refuse hidden characters in a commit
 
-Save this as `.git/hooks/pre-commit` and make it executable. It checks the staged version of each text file, whole, so what you commit is what was checked, and refuses the commit when one holds direction controls, hidden characters, tag text or terminal controls. Files git treats as binary are skipped, and git counts text with a NUL byte among them. It uses the repository's `.text-policy`, with its path lines, as [the pull-request check](#check-a-pull-request) does, and `source` where there is none.
+Save this as `.git/hooks/pre-commit` and make it executable. It checks the staged version of each file and its name, whole, so what you commit is what was checked, and refuses the commit when one holds direction controls, hidden characters, tag text or terminal controls. It prints only the files with something to show and a summary. A file with a NUL byte in its first 8,000 bytes is skipped as binary unless it reads as UTF-16, which is checked, the probe the pull-request check makes. It uses the staged `.text-policy`, with its path lines, as [the pull-request check](#check-a-pull-request) does, and `source` where there is none; with unstaged changes to `.text-policy` it stops, since the commit would hold another policy than the one checked.
 
 Because it reads files whole, it is stricter than the pull-request check, which reports only the lines a change adds: a commit that touches one line of an old file with an old finding is refused here, and the same change passes in the pull request. Clean the file or give its path a line in `.text-policy`; use the pull-request check alone if old findings must not block anyone locally.
 
@@ -12,13 +12,28 @@ Because it reads files whole, it is stricter than the pull-request check, which 
 #!/usr/bin/env bash
 set -uo pipefail
 policy=source
-if [ -f .text-policy ]; then policy=.text-policy; fi
-status=0
+if git cat-file -e :.text-policy 2>/dev/null; then
+  if ! git diff --quiet -- .text-policy; then
+    echo "text-inspect: .text-policy has unstaged changes; stage or restore them first" >&2
+    exit 1
+  fi
+  policy=.text-policy
+fi
+checked=0 failed=0
 while IFS= read -r -d '' path; do
-  git show ":$path" | text-inspect --policy "$policy" --stdin-filename "$path" - || status=1
-done < <(git diff --cached --name-only --diff-filter=ACMR -z |
-         xargs -0 -r git grep --cached -I -l -z -e '' --)
-exit "$status"
+  checked=$((checked + 1))
+  report=$(git show ":$path" |
+           text-inspect --policy "$policy" --skip-binary --stdin-filename "$path" -) ||
+    failed=$((failed + 1))
+  # A file that passes says so in one line ending in "requirements met"; show anything else.
+  case $report in
+    *$'\n'* | '') printf '%s\n' "$report" ;;
+    *': requirements met') ;;
+    *) printf '%s\n' "$report" ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+echo "text-inspect: checked $checked staged files; $failed did not pass"
+[ "$failed" -eq 0 ]
 ```
 
 A refused commit shows the file, line and column:
@@ -27,22 +42,23 @@ A refused commit shows the file, line and column:
 trojan.rs: source: refused: 1 place (rule matches: bidi-controls 1; invisibles 1)
 trojan.rs:1:11: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
   to preview a cleaning: text-inspect clean --policy source --remove direction-controls trojan.rs
+text-inspect: checked 2 staged files; 1 did not pass
 ```
 
 `source` reads the literal bytes: an escape spelling such as `\u202E` in a string passes, and it cannot tell an identifier from a string or a comment.
 
 ## Check a pull request
 
-Copy [examples/github/text-inspect.yml](../../examples/github/text-inspect.yml) to `.github/workflows/` in your repository. It annotates each finding on a line the pull request adds as an error, one annotation for each place (the text report joins a run of identical places on one line, an annotation never does), and fails the check. Findings on lines the pull request did not touch are counted in one notice, with the command that shows them, and do not fail it, so an old file does not block an unrelated change. One case is an exception: when the first 64 rule matches of a refusal, which it keeps, all stand on other lines, the file fails as incomplete, since a later match may stand on a changed line. A file that is not UTF-8 fails the check, and a file git diff records as binary, such as an image or a file with a NUL byte, is named in a warning. Its core is two commands, run from the top of the repository:
+Copy [examples/github/text-inspect.yml](../../examples/github/text-inspect.yml) to `.github/workflows/` in your repository. It annotates each finding on a line the pull request adds as an error, one annotation for each place (the text report joins a run of identical places on one line, an annotation never does), and fails the check. Findings on lines the pull request did not touch are counted in one notice, with the command that shows them, and do not fail it, so an old file does not block an unrelated change. One case is an exception: when the first 64 rule matches of a refusal, which it keeps, all stand on other lines, the file fails as incomplete, since a later match may stand on a changed line. A file that is not UTF-8 fails the check. A file git diff records as binary gets the probe `--skip-binary` makes: one with a NUL byte, such as an image, is named in a warning, and one that reads as text, such as a UTF-16 file or one a `-diff` attribute marks, is checked on every line. A file renamed or copied from a path that a `skip` line or another path line covers is checked on every line too, so a rename cannot carry a fixture's characters into source unchecked, and the name of each new file is checked. Its core is two commands, run from the top of the repository with the pull request's head checked out, since a file that differs from the diff's result fails:
 
 ```sh
-git diff -U0 "$BASE"...HEAD > change.diff
-text-inspect --policy source --changed-lines change.diff --format github
+git diff -U0 --no-color "$BASE"...HEAD > change.diff &&
+  text-inspect --policy source --changed-lines change.diff --format github
 ```
 
-`--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. Replayed this way over 28,113 commits in eleven repositories, `source` refused 103 of them: 13 for a defect the commit added, and the rest for test data and older content that path lines in `.text-policy` name. [Repository results](evidence/repos/repositories.md) The workflow writes a summary to the job's summary page: the policy, the counts, and each file that did not pass or was not checked. It takes its status from `text-inspect` itself, not from a pipeline, so the step fails in any shell. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
+`--changed-lines` checks each file the diff changes whole, so rules that read the characters around a finding still see them, and reports only what is on the lines the diff adds. Replayed this way over 28,113 commits in eleven repositories, `source` refused 103 of them: 13 for a defect the commit added, and the rest for test data and older content that path lines in `.text-policy` name. [Repository results](evidence/repos/repositories.md) The workflow writes a summary to the job's summary page: the policy, the counts, and each file that did not pass or was not checked. It takes its status from `text-inspect` itself, not from a pipeline, so the step fails in any shell, and a `git diff` that fails fails it too. For a repository that would rather call one step, [examples/github/text-inspect-action](../../examples/github/text-inspect-action/action.yml) is the same check as a composite action. [Check what a change adds](inspector.md#check-what-a-change-adds)
 
-To choose another policy for the repository, or give some paths their own, commit a policy file named `.text-policy` at its top: the workflow, the action and the hooks below use it in place of `source`. The workflow and the action read it from the pull request's base commit, so a pull request cannot change the policy that judges it: one that changes `.text-policy` gets a notice, the lines it adds there are checked like any file's, and the new policy takes effect after merge. A pull request can still change the workflow file itself, so have code owners review `.github/`. Write it with `text-inspect --print-policy-string --policy source --reject styled-alphanumerics > .text-policy`, for example, for Python source, where a styled letter names the same identifier as its plain one. Paths that hold such characters on purpose get path lines in the same file: [Accommodate what an existing repository holds](#accommodate-what-an-existing-repository-holds).
+To choose another policy for the repository, or give some paths their own, commit a policy file named `.text-policy` at its top: the workflow, the action and the hooks below use it in place of `source`. The workflow and the action read it from the pull request's base commit, so a pull request cannot change the policy that judges it: one that changes `.text-policy` gets a notice, the lines it adds there are checked like any file's, the summary names the policy `.text-policy (base commit)`, and the new policy takes effect after merge. The commands it prints run as typed in a clone: they name `.text-policy`, and when the pull request deletes it, `base.text-policy`, after a notice with the `git show` command that writes the base commit's copy there. A policy file given to the action as `policy:` is read from the base commit the same way, and one the base lacks fails the step. A pull request can still change the workflow file itself, so have code owners review `.github/`. Write it with `text-inspect --print-policy-string --policy source --reject styled-alphanumerics > .text-policy`, for example, for Python source, where a styled letter names the same identifier as its plain one. Paths that hold such characters on purpose get path lines in the same file: [Accommodate what an existing repository holds](#accommodate-what-an-existing-repository-holds).
 
 `source` reads a U+FEFF at the start of a file as the file's encoding signature, not as text, so a pull request that adds a file starting with one passes; the review shows it only as a layout note. A repository that wants no byte-order marks reads it as text, which refuses it, by adding `--bom text` to the policy it writes: `text-inspect --print-policy-string --policy source --bom text > .text-policy`. An old file that starts with one is then counted on other lines, as any old finding is.
 
@@ -96,24 +112,29 @@ repos:
         args: [--policy, .text-policy, --]
 ```
 
-Run `pre-commit install` once so the hook runs on each commit. Without pre-commit, the script in [Refuse hidden characters in a commit](#refuse-hidden-characters-in-a-commit) does the same with git alone.
+Run `pre-commit install` once so the hook runs on each commit. pre-commit sets unstaged changes aside, so the files and the `.text-policy` checked are the staged ones, and the hook skips binary files with the probe of the script below, not pre-commit's own. In a repository without `.text-policy`, the run stops with the command that writes one; or give `[--policy, source, --]`. Without pre-commit, the script in [Refuse hidden characters in a commit](#refuse-hidden-characters-in-a-commit) does the same with git alone.
 
 ### lefthook
 
-With [lefthook](https://lefthook.dev), add this to `lefthook.yml` and run `lefthook install`. It checks the staged files as they are in your working tree, so a change you staged and then edited again is checked as edited. `--skip-binary` leaves out files with a NUL byte, and a deleted file is not in the list:
+With [lefthook](https://lefthook.dev), add this to `lefthook.yml` and run `lefthook install`. It checks the staged version of each staged file, as the script above does, so a file you staged and then cleaned in your working tree is still refused. `--skip-binary` leaves out files with a NUL byte that do not read as UTF-16, and a deleted file is not in the list. It uses `.text-policy` from your working tree, so stage your changes to it first:
 
 ```yaml
 pre-commit:
   commands:
     text-inspect:
-      run: text-inspect --policy .text-policy --skip-binary -- {staged_files}
+      run: |
+        status=0
+        for f in {staged_files}; do
+          git show ":$f" | text-inspect --policy .text-policy --skip-binary --stdin-filename "$f" - || status=1
+        done
+        exit $status
 ```
 
-A commit with a hidden character is refused with the file, line and column, as above.
+A commit with a hidden character is refused with the file, line and column, as above. Only the loop was run here, with the list lefthook substitutes for `{staged_files}`; lefthook itself was not.
 
 ### treefmt
 
-[treefmt](https://treefmt.com) runs a formatter over the files you choose and writes the result. With `text-inspect clean` it removes the invisible characters that `source` refuses:
+[treefmt](https://treefmt.com) runs a formatter over the files you choose in your working tree, not their staged versions, and writes the result. With `text-inspect clean` it removes the invisible characters that `source` refuses:
 
 ```toml
 [formatter.text-inspect]
@@ -134,6 +155,7 @@ excludes = ["*.png", "*.bin"]
 One process checks every tracked file and annotates each finding on the pull request:
 
 ```sh
+set -o pipefail
 git ls-files -z | text-inspect --policy .text-policy --skip-binary --files-from - --null --format github
 ```
 
@@ -141,10 +163,11 @@ In a GitHub Actions workflow, after checking out the repository and installing R
 
 ```yaml
 - run: cargo build --release --locked -p text-policy --bin text-inspect
-- run: git ls-files -z | target/release/text-inspect --policy .text-policy --skip-binary --files-from - --null --format github
+- shell: bash
+  run: git ls-files -z | target/release/text-inspect --policy .text-policy --skip-binary --files-from - --null --format github
 ```
 
-`--skip-binary` follows git's definition of binary: it probes the first 8,000 bytes and leaves unchecked, without reading the rest, each file with a NUL byte there (such as images and archives), and each entry that is not a regular file (such as a symbolic link to a directory), naming each in a warning with exit 0. A file with no NUL byte in its first 8,000 bytes that is not valid UTF-8 is checked as text and refused with its encoding hint, so legacy-encoded text files are caught rather than hidden. A source file with a stray NUL byte in its first 8,000 bytes is skipped too, so a repository that must catch NUL bytes leaves `--skip-binary` out. Paths that hold such characters on purpose get path lines in `.text-policy`, as [above](#accommodate-what-an-existing-repository-holds). A file longer than 8 MiB is not evaluated and fails the run with exit 3; raise the cap with `--input-bytes`. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file. An empty list exits 0 with the notice `checked 0 inputs (the --files-from list is empty)`, since a change with no files to check is normal; run the step with `set -o pipefail`, as GitHub's `bash` does, so a `git ls-files` that fails fails the step too.
+`--skip-binary` follows git's definition of binary: it probes the first 8,000 bytes and leaves unchecked, without reading the rest, each file with a NUL byte there (such as images and archives) unless it reads as UTF-16, which is checked in that encoding, and each entry that is not a regular file (such as a symbolic link to a directory), naming each in a warning with exit 0. Each file's name is checked too. A file with no NUL byte in its first 8,000 bytes that is not valid UTF-8 is checked as text and refused with its encoding hint, so legacy-encoded text files are caught rather than hidden. A source file with a stray NUL byte in its first 8,000 bytes is skipped too, so a repository that must catch NUL bytes leaves `--skip-binary` out. Paths that hold such characters on purpose get path lines in `.text-policy`, as [above](#accommodate-what-an-existing-repository-holds). A check streams each file in constant memory, so no file is too long for it, here or with `--changed-lines`; `--input-bytes N` sets a cap, past which a file is not evaluated and fails the run with exit 3. `clean`, `target` and the other commands that hold the whole input keep the 8 MiB input cap, which `--input-bytes` raises. For a file convention, add `--final-newline=one`, which reports a missing final newline, blank lines at the end and an unusual line ending as distinct findings. For a program rather than annotations, `--format jsonl` gives one JSON report per file. An empty list exits 0 with the notice `checked 0 inputs (the --files-from list is empty)`, since a change with no files to check is normal; run the step with `set -o pipefail`, as GitHub's `shell: bash` does, so a `git ls-files` that fails fails the step too. A step without `shell:` runs `bash -e`, which has no `pipefail`.
 
 ### GitHub code scanning
 
@@ -162,7 +185,8 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo build --release --locked -p text-policy --bin text-inspect
-      - run: |
+      - shell: bash
+        run: |
           git ls-files -z -- . ':(exclude,glob)**/fixtures/**' ':(exclude,glob)**/__snapshots__/**' |
             target/release/text-inspect --policy source --skip-binary --files-from - --null \
               --format sarif > text-inspect.sarif || [ $? -eq 1 ]
@@ -211,11 +235,11 @@ Without `--all`, `trunk check` reports only what changed since the upstream bran
 
 ### reviewdog
 
-[reviewdog](https://github.com/reviewdog/reviewdog) reads SARIF with `-f=sarif`. Pipe the list of text files through `text-inspect`; `git grep -I` leaves out the files git treats as binary, so no "not checked" result appears:
+[reviewdog](https://github.com/reviewdog/reviewdog) reads SARIF with `-f=sarif`. Pipe the list of tracked files through `text-inspect`; `--skip-binary` makes the probe the other recipes make, so a UTF-16 file or one a `-diff` attribute marks is checked, and each binary file is a "not checked" warning:
 
 ```sh
 set -o pipefail
-git grep -I -l -z -e '' | text-inspect --policy source --files-from - --null --format sarif |
+git ls-files -z | text-inspect --policy source --skip-binary --files-from - --null --format sarif |
   reviewdog -f=sarif -name=text-inspect -reporter=local -filter-mode=nofilter
 ```
 

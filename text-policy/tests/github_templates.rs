@@ -136,7 +136,7 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
             "::notice file=.text-policy::This pull request changes .text-policy",
             "::error file=a.c,line=2,col=12,title=bidi-controls invisibles::",
             "::error file=latin1.c,line=1,col=4,title=encoding::",
-            "::warning file=nul.c,title=not checked::git diff records it as binary",
+            "::warning file=nul.c,title=not checked::not text (a NUL byte at byte 1)",
         ] {
             assert!(log.contains(annotation), "{annotation}\n{log}");
         }
@@ -146,7 +146,7 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
              passed with places refused on other lines, 1 passed",
             "- refused: `a.c`",
             "- refused: `latin1.c`",
-            "- not checked: `nul.c` (git diff records it as binary, so it has no lines to check)",
+            "- not checked: `nul.c` (not text (a NUL byte at byte 1))",
             "- passed with places refused on other lines: `old.txt`",
             "This pull request changes .text-policy; the check used the base commit's policy, and \
              the new one takes effect after merge.",
@@ -304,6 +304,190 @@ fn path_lines_come_from_the_base_commit_too() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A pull request that changes the policy file is judged by the base commit's copy, which the
+/// summary and the printed commands name as such rather than by its place on the runner, and a
+/// policy file given to the action as `policy:` is read from the base commit the same way.
+#[test]
+fn the_base_commits_policy_is_named_and_read_from_the_base_for_the_action_too() {
+    if !tool_present("git") || !tool_present("bash") {
+        return;
+    }
+    let (dir, base) = repository_with_a_policy("base-label");
+    let policy = std::fs::read_to_string(dir.join(".text-policy")).unwrap();
+    std::fs::write(dir.join("ci.policy"), &policy).unwrap();
+    git(&dir, &["add", "ci.policy"]);
+    git(&dir, &["commit", "-q", "-m", "ci policy"]);
+    let base_with_ci = git(&dir, &["rev-parse", "HEAD"]).trim().to_owned();
+    let permissive = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
+        .args(["--print-policy-string", "--policy", "source"])
+        .args(["--permit", "bidi-controls", "--permit", "invisibles"])
+        .output()
+        .unwrap();
+    for name in [".text-policy", "ci.policy"] {
+        std::fs::write(dir.join(name), &permissive.stdout).unwrap();
+    }
+    std::fs::write(dir.join("old.txt"), "x\u{202E}y\nclean\n").unwrap();
+    std::fs::write(dir.join("new.rs"), "a\u{202E}b\n").unwrap();
+    git(&dir, &["commit", "-q", "-a", "-m", "pr"]);
+    git(&dir, &["add", "new.rs"]);
+    git(&dir, &["commit", "-q", "-m", "pr2"]);
+    for step in check_steps() {
+        let out = bash(&dir, &step, &[("BASE", base.as_str()), ("POLICY", "")]);
+        let log = String::from_utf8(out.stdout.clone()).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        assert!(!log.contains("base.text-policy"), "{log}");
+        assert!(
+            log.contains("check the whole file: text-inspect --policy .text-policy old.txt"),
+            "{log}"
+        );
+        assert_commands_run(&dir, &log);
+        let summary = std::fs::read_to_string(dir.join("runner/summary.md")).unwrap();
+        assert!(
+            summary.contains("checked 4 inputs under `.text-policy (base commit)`"),
+            "{summary}"
+        );
+        assert!(!summary.contains("base.text-policy"), "{summary}");
+    }
+    let action = &check_steps()[1];
+    let out = bash(
+        &dir,
+        action,
+        &[("BASE", base_with_ci.as_str()), ("POLICY", "ci.policy")],
+    );
+    let log = String::from_utf8(out.stdout.clone()).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    for line in [
+        "::notice file=ci.policy::This pull request changes ci.policy",
+        "::error file=new.rs,line=1,col=2,title=bidi-controls invisibles::",
+    ] {
+        assert!(log.contains(line), "{line}\n{log}");
+    }
+    // A policy file the base commit lacks cannot judge the pull request that adds it.
+    let out = bash(
+        &dir,
+        action,
+        &[("BASE", base.as_str()), ("POLICY", "ci.policy")],
+    );
+    let log = String::from_utf8(out.stdout.clone()).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{log}");
+    assert!(
+        log.contains("::error file=ci.policy::The policy file ci.policy is not in the base commit"),
+        "{log}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The commands a check's output prints: from each `text-inspect ` or `git show `, to where the
+/// sentence around it goes on.
+fn printed_commands(log: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for start in ["text-inspect ", "git show "] {
+        for (at, _) in log.match_indices(start) {
+            let rest = &log[at..];
+            let end = ["; ", ", and give", " prints", ")", "`", "\n", "%0A"]
+                .iter()
+                .filter_map(|stop| rest.find(stop))
+                .min()
+                .unwrap_or(rest.len());
+            found.push(rest[..end].to_owned());
+        }
+    }
+    found
+}
+
+/// Every command `log` prints parses as shell and names no file of the runner, so it runs as
+/// typed in a clone; the `git show` lines and the whole-file checks are run there.
+fn assert_commands_run(dir: &Path, log: &str) {
+    let commands = printed_commands(log);
+    assert!(!commands.is_empty(), "{log}");
+    let runner = dir.join("runner");
+    for command in &commands {
+        assert!(
+            !command.contains(runner.to_str().unwrap()) && !command.contains("(base commit)"),
+            "{command}\n{log}"
+        );
+        let parsed = Command::new("bash")
+            .args(["-n", "-c", command])
+            .output()
+            .unwrap();
+        assert!(parsed.status.success(), "{command}: {parsed:?}");
+    }
+    // The `git show` lines first, as a reader runs them before the commands they write for.
+    let fetches = commands
+        .iter()
+        .filter(|command| command.starts_with("git show "));
+    let checks = commands
+        .iter()
+        .filter(|command| command.ends_with(" old.txt"));
+    for command in fetches.chain(checks) {
+        let out = Command::new("bash")
+            .current_dir(dir)
+            .args(["--noprofile", "--norc", "-c", command])
+            .env("PATH", path_with_text_inspect())
+            .output()
+            .unwrap();
+        assert!(
+            matches!(out.status.code(), Some(0 | 1)),
+            "{command}: {out:?}"
+        );
+    }
+}
+
+/// A pull request that deletes `.text-policy` is judged by the base commit's copy, and the
+/// commands the check prints run in a clone after the one that writes that copy.
+#[test]
+fn printed_commands_run_in_a_clone_when_only_the_base_has_the_policy() {
+    if !tool_present("git") || !tool_present("bash") {
+        return;
+    }
+    let (dir, base) = repository_with_a_policy("base-only");
+    git(&dir, &["rm", "-q", ".text-policy"]);
+    std::fs::write(dir.join("old.txt"), "x\u{202E}y\nclean\n").unwrap();
+    std::fs::write(dir.join("new.rs"), "a\u{202E}b\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "pr"]);
+    for step in check_steps() {
+        let out = bash(&dir, &step, &[("BASE", base.as_str()), ("POLICY", "")]);
+        let log = String::from_utf8(out.stdout.clone()).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        assert!(
+            log.contains(&format!(
+                "first write the base commit's policy: git show {base}:.text-policy > \
+                 base.text-policy"
+            )),
+            "{log}"
+        );
+        assert!(
+            log.contains("check the whole file: text-inspect --policy base.text-policy old.txt"),
+            "{log}"
+        );
+        assert!(log.contains("under `.text-policy (base commit)`"), "{log}");
+        assert_commands_run(&dir, &log);
+        let _ = std::fs::remove_file(dir.join("base.text-policy"));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A diff git cannot write, as from a base the clone lacks, fails the check rather than leave
+/// nothing to check, in a shell without `-e` or `pipefail`.
+#[test]
+fn a_failing_git_diff_fails_the_check() {
+    if !tool_present("git") || !tool_present("bash") {
+        return;
+    }
+    let (dir, _) = repository_with_a_policy("no-base");
+    let missing = "0123456789abcdef0123456789abcdef01234567";
+    for step in check_steps() {
+        let out = bash(&dir, &step, &[("BASE", missing), ("POLICY", "")]);
+        assert_ne!(out.status.code(), Some(0), "{out:?}");
+        assert!(
+            !String::from_utf8_lossy(&out.stdout).contains("checked 0 inputs"),
+            "{out:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The agent gate hands on exactly what it checked: a leading U+FEFF, which the agent reads as
 /// text, is refused, not read as the file's signature and passed on.
 #[test]
@@ -329,6 +513,130 @@ fn the_agent_gate_refuses_a_leading_byte_order_mark() {
     std::fs::create_dir_all(&dir).unwrap();
     let clean = bash(&dir, &step, &[("BODY", "Summarize this.")]);
     assert_eq!(clean.status.code(), Some(0), "{clean:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The fenced block of `language` that follows the heading `heading` in recipes.md.
+fn recipe_block(heading: &str, language: &str) -> String {
+    let page =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/recipes.md"))
+            .unwrap();
+    let section = page
+        .split_once(&format!("\n{heading}\n"))
+        .unwrap_or_else(|| panic!("recipes.md has no {heading}"))
+        .1;
+    let block = section.split_once(&format!("```{language}\n")).unwrap().1;
+    block.split_once("```\n").unwrap().0.to_owned()
+}
+
+/// A repository whose index holds what a commit would hold and whose working tree differs: a
+/// staged direction control in `bad.rs`, cleaned in the working copy; one in a file a `-diff`
+/// attribute marks, in a UTF-16 file and in a name; a clean file and a binary one.
+fn staged_repository(name: &str) -> PathBuf {
+    let dir = scratch(name);
+    git(&dir, &["init", "-q"]);
+    std::fs::write(dir.join("clean.txt"), "clean\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
+    std::fs::write(dir.join("bad.rs"), "let s = \"a\u{202E}b\";\n").unwrap();
+    std::fs::write(dir.join(".gitattributes"), "*.lock -diff\n").unwrap();
+    std::fs::write(dir.join("deps.lock"), "dep x\u{202E}y\n").unwrap();
+    let utf16: Vec<u8> = "int a; // x\u{202E}y\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    std::fs::write(dir.join("u16.c"), utf16).unwrap();
+    std::fs::write(dir.join("n\u{202E}.rs"), "clean\n").unwrap();
+    std::fs::write(dir.join("logo.png"), b"\x89PNG\r\n\x1a\n\0\0").unwrap();
+    std::fs::write(dir.join("clean.txt"), "clean\nstill clean\n").unwrap();
+    git(&dir, &["add", "."]);
+    std::fs::write(dir.join("bad.rs"), "let s = \"ab\";\n").unwrap();
+    dir
+}
+
+/// The commit hook of recipes.md checks what the commit holds, with the probe the pull-request
+/// check makes: the staged blob, not a cleaned working copy; a file git calls binary only by a
+/// `-diff` attribute; a UTF-16 file; and each name. It prints only the problems and a summary,
+/// reads the staged `.text-policy`, and falls back to `source` without one.
+#[test]
+fn the_commit_hook_checks_the_staged_files_names_and_policy() {
+    if !tool_present("git") || !tool_present("bash") {
+        return;
+    }
+    let hook = recipe_block("## Refuse hidden characters in a commit", "bash");
+    let dir = staged_repository("hook");
+    let out = bash(&dir, &hook, &[]);
+    let log = String::from_utf8(out.stdout.clone()).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    for line in [
+        "bad.rs:1:11: error[bidi-controls, invisibles]: U+202E",
+        "deps.lock:1:6: error[bidi-controls, invisibles]: U+202E",
+        "u16.c:1:12: error[bidi-controls, invisibles]: U+202E",
+        "n\\u{202E}.rs: source: refused: the file name holds U+202E",
+        "logo.png: not checked: not text",
+    ] {
+        assert!(log.contains(line), "{line}\n{log}");
+    }
+    // Files that pass print nothing.
+    assert!(
+        !log.contains("clean.txt") && !log.contains(".gitattributes"),
+        "{log}"
+    );
+    assert!(
+        log.ends_with("text-inspect: checked 7 staged files; 4 did not pass\n"),
+        "{log}"
+    );
+    // The staged .text-policy decides; with unstaged edits to it the hook stops.
+    let permissive = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
+        .args(["--print-policy-string", "--policy", "source"])
+        .args(["--permit", "bidi-controls", "--permit", "invisibles"])
+        .output()
+        .unwrap();
+    std::fs::write(dir.join(".text-policy"), &permissive.stdout).unwrap();
+    git(&dir, &["add", ".text-policy"]);
+    let out = bash(&dir, &hook, &[]);
+    let log = String::from_utf8(out.stdout.clone()).unwrap();
+    assert_eq!(out.status.code(), Some(0), "{log}");
+    std::fs::write(dir.join(".text-policy"), "").unwrap();
+    let out = bash(&dir, &hook, &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(".text-policy has unstaged changes"),
+        "{out:?}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The lefthook recipe checks the staged version of each file too, so a staged direction
+/// control in a file cleaned in the working tree still stops the commit. lefthook substitutes
+/// the staged files, each quoted for the shell, for `{staged_files}`.
+#[test]
+fn the_lefthook_recipe_checks_the_staged_blobs() {
+    if !tool_present("git") || !tool_present("bash") {
+        return;
+    }
+    let yaml = recipe_block("### lefthook", "yaml");
+    let run = yaml.split_once("run: |\n").unwrap().1;
+    let indent = run.len() - run.trim_start().len();
+    let script: String = run
+        .lines()
+        .map(|line| format!("{}\n", line.get(indent..).unwrap_or("")))
+        .collect();
+    let dir = staged_repository("lefthook");
+    let policy = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
+        .args(["--print-policy-string", "--policy", "source"])
+        .output()
+        .unwrap();
+    std::fs::write(dir.join(".text-policy"), &policy.stdout).unwrap();
+    git(&dir, &["add", ".text-policy"]);
+    let script = script.replace("{staged_files}", "'bad.rs' 'clean.txt'");
+    let out = bash(&dir, &script, &[]);
+    let log = String::from_utf8(out.stdout.clone()).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{log}");
+    assert!(
+        log.contains("bad.rs:1:11: error[bidi-controls, invisibles]"),
+        "{log}"
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 

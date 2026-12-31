@@ -1369,20 +1369,21 @@ fn policy_string_error(what: &str, text: &[u8], error: &PolicyStringError) -> Cl
         }
         PolicyStringErrorKind::UnknownId => {
             let pinned = text.starts_with(b"tp1:");
-            let ids: Vec<&str> = if pinned {
-                PresetId::ALL
-                    .iter()
-                    .map(PresetId::as_str)
-                    .chain(RuleId::ALL.iter().map(RuleId::as_str))
-                    .chain(PackId::ALL.iter().map(PackId::as_str))
-                    .collect()
+            let presets = PresetId::ALL
+                .iter()
+                .map(|id| if pinned { id.as_str() } else { id.family() });
+            let rules = RuleId::ALL
+                .iter()
+                .map(|id| if pinned { id.as_str() } else { id.family() });
+            let packs = PackId::ALL
+                .iter()
+                .map(|id| if pinned { id.as_str() } else { id.family() });
+            // A setting's key, before `=` or `@`, names a rule; anywhere else the ID is a preset
+            // or a pack, so those come first among equally close candidates.
+            let ids: Vec<&str> = if matches!(text.get(span.end), Some(b'=' | b'@')) {
+                rules.chain(presets).chain(packs).collect()
             } else {
-                PresetId::ALL
-                    .iter()
-                    .map(PresetId::family)
-                    .chain(RuleId::ALL.iter().map(RuleId::family))
-                    .chain(PackId::ALL.iter().map(PackId::family))
-                    .collect()
+                presets.chain(packs).chain(rules).collect()
             };
             let suggestion = did_you_mean(&String::from_utf8_lossy(token), ids);
             format!(
@@ -1731,10 +1732,20 @@ impl PolicySelectors {
 /// The pinned policy of a policy file, and its path lines with their policies.
 fn read_policy_file(path: &OsStr) -> Result<(Policy, Vec<PathPolicy>), CliError> {
     let bytes = read_input(path, POLICY_FILE_BYTES).map_err(|error| {
-        CliError::from(Problem::io(
+        let missing = error.kind() == io::ErrorKind::NotFound;
+        let mut error = CliError::from(Problem::io(
             format_args!("cannot read {}", quote(path)),
             &error,
-        ))
+        ));
+        // A hook or a scan set up for a repository's policy file, run where there is none.
+        if missing {
+            error.message.push_str(&format!(
+                "; write one with text-inspect --print-policy-string --policy source > {}, or \
+                 check with a preset, such as --policy source",
+                change_list::shell_line(&[path.as_encoded_bytes()])
+            ));
+        }
+        error
     })?;
     if bytes.len() > POLICY_FILE_BYTES {
         return Err(CliError::policy(format!(
@@ -1748,6 +1759,23 @@ fn read_policy_file(path: &OsStr) -> Result<(Policy, Vec<PathPolicy>), CliError>
     let parse = |number: usize, pinned: &[u8]| {
         Policy::parse(pinned).map_err(|error| {
             let what = format!("policy file {file}, line {number}");
+            // A short form names no edition, so a stored file holds the pinned string it
+            // expands to, which this command writes.
+            if matches!(error.kind(), PolicyStringErrorKind::InvalidSyntax { expected }
+                if expected.contains("this is a short form"))
+            {
+                let command = change_list::shell_line(&[
+                    b"text-inspect",
+                    b"--print-policy-string",
+                    b"--policy-string",
+                    pinned,
+                ]);
+                return CliError::policy(format!(
+                    "invalid {what}: \"{}\" is a short form, which names no edition; a policy \
+                     file holds pinned tp1: strings, so write the one {command} prints",
+                    text_policy::escape(pinned)
+                ));
+            }
             let mut error = policy_string_error(&what, pinned, &error);
             if !pinned.starts_with(b"tp") {
                 error.message.push_str(
@@ -2780,8 +2808,12 @@ fn read_input(path: &OsStr, limit: usize) -> io::Result<Vec<u8>> {
 }
 
 enum Probed {
-    Text(Vec<u8>),
-    Binary { at: usize, probe: Vec<u8> },
+    /// Text, and the UTF-16 encoding it reads as when it holds NUL bytes as UTF-16 does.
+    Text(Vec<u8>, Option<InputEncoding>),
+    Binary {
+        at: usize,
+        probe: Vec<u8>,
+    },
 }
 
 /// Find the first NUL byte in `bytes` using endian-safe SWAR `u64` probing.
@@ -2814,12 +2846,14 @@ fn probe_and_read(
     mut reader: impl Read,
     limit: usize,
     size_hint: Option<usize>,
+    detect_utf16: bool,
 ) -> io::Result<Probed> {
     let cap = limit.saturating_add(1);
     let first_cap = cap.clamp(BINARY_PROBE_BYTES, FIRST_READ_BYTES);
     let mut filled = 0usize;
     let mut checked = 0usize;
     let mut hit_eof = false;
+    let mut utf16 = None;
     let mut bytes = Vec::new();
     let target_init = size_hint.map_or(first_cap, |h| h.saturating_add(1).clamp(1, first_cap));
     bytes.resize(target_init, 0);
@@ -2840,11 +2874,15 @@ fn probe_and_read(
             Ok(n) => {
                 filled += n;
                 let probe_end = filled.min(BINARY_PROBE_BYTES);
-                if checked < probe_end {
+                if checked < probe_end && utf16.is_none() {
                     if let Some(rel) = bytes.get(checked..probe_end).and_then(find_nul_byte) {
                         let at = checked + rel;
-                        bytes.truncate(probe_end);
-                        return Ok(Probed::Binary { at, probe: bytes });
+                        let probe = bytes.get(..probe_end).unwrap_or_default();
+                        utf16 = render::utf16_text(probe).filter(|_| detect_utf16);
+                        if utf16.is_none() {
+                            bytes.truncate(probe_end);
+                            return Ok(Probed::Binary { at, probe: bytes });
+                        }
                     }
                     checked = probe_end;
                 }
@@ -2867,7 +2905,7 @@ fn probe_and_read(
         let remaining = u64::try_from(cap - bytes.len()).unwrap_or(u64::MAX);
         reader.take(remaining).read_to_end(&mut bytes)?;
     }
-    Ok(Probed::Text(bytes))
+    Ok(Probed::Text(bytes, utf16))
 }
 
 fn open_for_read(path: &OsStr, nonblock: bool) -> io::Result<File> {
@@ -3324,15 +3362,21 @@ impl<'a> Source<'a> {
             stdin,
             name,
             display,
-            skip_binary,
+            // A file git diff records as binary gets the probe `--skip-binary` makes.
+            skip_binary: skip_binary || changed.is_some_and(|file| file.binary),
             changed,
         }
     }
 
     /// The input's bytes, at most `limit + 1` of them, or with `--skip-binary` why it was
     /// skipped: a NUL byte in the first 8,000 bytes (git's definition of binary), or not a
-    /// regular file.
-    fn read(&self, limit: usize) -> Result<Vec<u8>, Failure> {
+    /// regular file. With `detect_utf16`, the probe takes a UTF-16 byte-order mark, or NUL
+    /// bytes beside ASCII characters as UTF-16 stores them, for text, and gives its encoding.
+    fn read(
+        &self,
+        limit: usize,
+        detect_utf16: bool,
+    ) -> Result<(Vec<u8>, Option<InputEncoding>), Failure> {
         let path: &OsStr = if !self.stdin && self.path == "-" {
             OsStr::new("./-")
         } else {
@@ -3356,8 +3400,8 @@ impl<'a> Source<'a> {
                 );
             }
             return if self.skip_binary {
-                match probe_and_read(io::stdin().lock(), limit, None) {
-                    Ok(Probed::Text(bytes)) => Ok(bytes),
+                match probe_and_read(io::stdin().lock(), limit, None, detect_utf16) {
+                    Ok(Probed::Text(bytes, utf16)) => Ok((bytes, utf16)),
                     Ok(Probed::Binary { at, probe }) => {
                         let hint = render::encoding_hint(&probe, InputEncoding::Utf8, false)
                             .map_or_else(String::new, |hint| format!("; {hint}"));
@@ -3371,12 +3415,14 @@ impl<'a> Source<'a> {
                     ))),
                 }
             } else {
-                read_bounded(io::stdin().lock(), limit, None).map_err(|error| {
-                    Failure::Input(Problem::io(
-                        format_args!("cannot read {}", quote(path)),
-                        &error,
-                    ))
-                })
+                read_bounded(io::stdin().lock(), limit, None)
+                    .map(|bytes| (bytes, None))
+                    .map_err(|error| {
+                        Failure::Input(Problem::io(
+                            format_args!("cannot read {}", quote(path)),
+                            &error,
+                        ))
+                    })
             };
         }
         // On platforms without a static O_NONBLOCK flag, probe non-regular files before open.
@@ -3437,8 +3483,8 @@ impl<'a> Source<'a> {
             .flatten()
             .filter(|&len| len > 0);
         if self.skip_binary {
-            return match probe_and_read(file, limit, size_hint) {
-                Ok(Probed::Text(bytes)) => Ok(bytes),
+            return match probe_and_read(file, limit, size_hint, detect_utf16) {
+                Ok(Probed::Text(bytes, utf16)) => Ok((bytes, utf16)),
                 Ok(Probed::Binary { at, probe }) => {
                     let hint = render::encoding_hint(&probe, InputEncoding::Utf8, false)
                         .map_or_else(String::new, |hint| format!("; {hint}"));
@@ -3452,12 +3498,14 @@ impl<'a> Source<'a> {
                 ))),
             };
         }
-        read_bounded(file, limit, size_hint).map_err(|error| {
-            Failure::Input(Problem::io(
-                format_args!("cannot read {}", quote(path)),
-                &error,
-            ))
-        })
+        read_bounded(file, limit, size_hint)
+            .map(|bytes| (bytes, None))
+            .map_err(|error| {
+                Failure::Input(Problem::io(
+                    format_args!("cannot read {}", quote(path)),
+                    &error,
+                ))
+            })
     }
 
     /// `error` with this input's real length, when it is a regular file.
@@ -3761,6 +3809,22 @@ struct OpenedStream {
     hit_eof: bool,
     over_limit: bool,
     guard: Option<write::InPlaceGuard>,
+    /// The UTF-16 encoding the probe found the input in, when it holds NUL bytes as UTF-16 does.
+    utf16: Option<InputEncoding>,
+}
+
+impl OpenedStream {
+    /// `args`, or for input the probe found in UTF-16 a copy that reads it in that encoding,
+    /// kept in `slot`.
+    fn args<'a>(&self, args: &'a Args, slot: &'a mut Option<Args>) -> &'a Args {
+        match self.utf16 {
+            Some(encoding) => slot.insert(Args {
+                encoding,
+                ..args.clone()
+            }),
+            None => args,
+        }
+    }
 }
 
 /// Open `source` once, validate directory/`--skip-binary`/`--in-place`, read up to
@@ -3770,6 +3834,7 @@ fn open_and_read_first(
     source: &Source<'_>,
     input_limit: u64,
     in_place: bool,
+    detect_utf16: bool,
     read_buf: &mut Vec<u8>,
 ) -> Result<OpenedStream, Failure> {
     if read_buf.len() < STREAM_CHUNK_BYTES + 1 {
@@ -3863,6 +3928,7 @@ fn open_and_read_first(
     let mut filled = 0usize;
     let mut checked = 0usize;
     let mut hit_eof = false;
+    let mut utf16 = None;
     while filled < target {
         let Some(dst) = read_buf.get_mut(filled..target) else {
             break;
@@ -3874,13 +3940,18 @@ fn open_and_read_first(
             }
             Ok(n) => {
                 filled += n;
-                if source.skip_binary {
+                if source.skip_binary && utf16.is_none() {
                     let probe_end = filled.min(BINARY_PROBE_BYTES);
                     if checked < probe_end {
                         if let Some(rel) = read_buf.get(checked..probe_end).and_then(find_nul_byte)
                         {
                             let at = checked + rel;
                             let probe = read_buf.get(..probe_end).unwrap_or(&[]);
+                            utf16 = render::utf16_text(probe).filter(|_| detect_utf16);
+                            if utf16.is_some() {
+                                checked = probe_end;
+                                continue;
+                            }
                             let hint = render::encoding_hint(probe, InputEncoding::Utf8, false)
                                 .map_or_else(String::new, |hint| format!("; {hint}"));
                             return Err(Failure::Skipped(format!(
@@ -3907,6 +3978,7 @@ fn open_and_read_first(
         hit_eof,
         over_limit,
         guard,
+        utf16,
     })
 }
 
@@ -4224,8 +4296,11 @@ fn run_admission_maybe_stream(
         source,
         input_limit,
         args.writing == Writing::InPlace,
+        args.encoding == InputEncoding::Utf8,
         read_buf,
     )?;
+    let mut utf16_args = None;
+    let args = opened.args(args, &mut utf16_args);
     if opened.over_limit {
         let status = stop_streaming(
             out,
@@ -4954,6 +5029,7 @@ fn run_admission_whole(
     preloaded: Option<(&[u8], Option<write::Identity>)>,
 ) -> Result<Checked, Failure> {
     let operation = if recipe.is_some() { "clean" } else { "admit" };
+    let mut utf16_args = None;
     let head = Head::labelled(operation, label, Status::Pass)
         .with_edition(policy.edition())
         .with_display(&source.display);
@@ -4965,12 +5041,20 @@ fn run_admission_whole(
                     .map_err(Failure::Input)?;
                 (std::borrow::Cow::Owned(bytes), Some(identity))
             }
-            _ => (
-                std::borrow::Cow::Owned(source.read(input_cap(args.caps))?),
-                None,
-            ),
+            _ => {
+                let (bytes, utf16) =
+                    source.read(input_cap(args.caps), args.encoding == InputEncoding::Utf8)?;
+                if let Some(encoding) = utf16 {
+                    utf16_args = Some(Args {
+                        encoding,
+                        ..args.clone()
+                    });
+                }
+                (std::borrow::Cow::Owned(bytes), None)
+            }
         },
     };
+    let args = utf16_args.as_ref().unwrap_or(args);
     let options = args.caps.with_diagnostic(args.detail || args.full_source);
     let stopped = |out: &mut render::Output, error: OperationError| {
         let status = stop(
@@ -5362,10 +5446,11 @@ fn run_admission_whole(
     } else {
         let head = head.with_status(status);
         let hint = match admission {
-            // Only a text report shows the hint, but under a small report cap every format must
-            // know the text report's size.
+            // The text report and each GitHub annotation and SARIF result give the hint, and
+            // under a small report cap every format must know the text report's size.
             Admission::Refuse(refused)
-                if args.format == Format::Text || args.report_bytes < render::MANDATORY_BOUND =>
+                if matches!(args.format, Format::Text | Format::Github | Format::Sarif)
+                    || args.report_bytes < render::MANDATORY_BOUND =>
             {
                 suggest(args, policy, refused, source, &input, recipe)
             }
@@ -5689,7 +5774,15 @@ fn run_review(
         .with_edition(edition)
         .with_display(&source.display);
     let input_limit = args.stream_input_limit(true);
-    let mut opened = open_and_read_first(source, input_limit, false, read_buf)?;
+    let mut opened = open_and_read_first(
+        source,
+        input_limit,
+        false,
+        args.encoding == InputEncoding::Utf8,
+        read_buf,
+    )?;
+    let mut utf16_args = None;
+    let args = opened.args(args, &mut utf16_args);
     if opened.over_limit {
         let status = stop_streaming(
             out,
@@ -6002,7 +6095,15 @@ fn run_measure(
         .with_edition(edition)
         .with_display(&source.display);
     let input_limit = args.stream_input_limit(false);
-    let mut opened = open_and_read_first(source, input_limit, false, read_buf)?;
+    let mut opened = open_and_read_first(
+        source,
+        input_limit,
+        false,
+        args.encoding == InputEncoding::Utf8,
+        read_buf,
+    )?;
+    let mut utf16_args = None;
+    let args = opened.args(args, &mut utf16_args);
     if opened.over_limit {
         return stop_streaming(
             out,
@@ -6175,7 +6276,8 @@ fn run_target(
     let head = Head::labelled("target", direction.id(), Status::Pass)
         .with_edition(edition)
         .with_display(&source.display);
-    let bytes = source.read(input_cap(args.caps))?;
+    // A terminal reads bytes, not decoded text, so the probe gives no encoding here.
+    let (bytes, _) = source.read(input_cap(args.caps), false)?;
     match admit(bytes.len(), args.caps) {
         Ok(()) => {
             let check = terminal::check(direction, edition, &bytes, args.findings_cap);
@@ -6253,7 +6355,10 @@ fn run_one(
         repaired: false,
         has_review_note: false,
     };
-    match check {
+    if let Some(file) = source.changed {
+        compare_with_diff(source.path, file)?;
+    }
+    let checked = match check {
         Check::Inspect(edition) => run_review(out, args, source, *edition, read_buf),
         Check::Measure(edition) => run_measure(out, args, source, *edition, read_buf).map(plain),
         Check::Policy {
@@ -6276,7 +6381,18 @@ fn run_one(
                     }
                 },
             };
-            run_admission(
+            // A name is text a reviewer reads too: a new one is checked under the policy that
+            // judges the file. A diff's file keeps an old name unjudged, as it does old lines.
+            // A check that writes the accepted text, like a cleaning, is about the text alone,
+            // and a refused input must write nothing.
+            let name = (recipe.is_none()
+                && args.writing == Writing::None
+                && !source.piped()
+                && source.changed.is_none_or(|file| file.new_name))
+            .then(|| render::name_refusal(policy, source.name.as_encoded_bytes()))
+            .flatten()
+            .map(|why| format!("{}: refused: {why}", render::shown_label(label)));
+            let mut checked = run_admission(
                 out,
                 args,
                 label,
@@ -6286,9 +6402,49 @@ fn run_one(
                 source,
                 stdout,
                 read_buf,
-            )
+            )?;
+            // The name's refusal is reported with the contents' report, and the input fails
+            // for it whatever the contents gave.
+            if let Some(why) = name {
+                let refused = (checked.status.exit() == 0).then(|| {
+                    checked.status = Status::Refuse;
+                    Status::Refuse.outcome_id()
+                });
+                render::name_refused(out, args, source, &why, refused);
+            }
+            Ok(checked)
         }
         Check::Target(direction, edition) => run_target(out, args, source, *direction, *edition),
+    }?;
+    if let Some(why) = source.changed.and_then(|file| file.whole.as_deref()) {
+        render::whole_note(out, args, source, why);
+    }
+    Ok(checked)
+}
+
+/// With `--changed-lines`, whether `path` holds on each added line what the diff adds there,
+/// so the check judges the change the diff describes: a file edited after the diff, or a
+/// checkout of another commit, such as the base, is refused before any finding is reported.
+fn compare_with_diff(path: &OsStr, file: &changed_lines::ChangedFile) -> Result<(), Failure> {
+    if file.left_out.is_some() || file.added.is_empty() {
+        return Ok(());
+    }
+    // What cannot be opened as a regular file is reported by the read that follows.
+    let Ok(opened) = File::open(path) else {
+        return Ok(());
+    };
+    if !opened.metadata().is_ok_and(|meta| meta.is_file())
+        || std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+    {
+        return Ok(());
+    }
+    match file.differs(opened) {
+        Ok(Some(line)) => Err(Failure::Input(Problem::plain(format!(
+            "{} differs from the diff's result at line {line}, so the check would judge other \
+             text than the change; check out the diff's head commit, with no edits after it",
+            quote(path)
+        )))),
+        _ => Ok(()),
     }
 }
 
@@ -6312,6 +6468,8 @@ struct Tally {
     annotations: u64,
     /// The inputs a list or a diff named that do not exist.
     missing: u64,
+    /// With `--changed-lines`, whether the diff was empty, which the summary says.
+    diff_empty: bool,
     /// The rule IDs a SARIF log's results name, and the bytes the log has written.
     sarif_rules: Vec<String>,
     sarif_bytes: usize,
@@ -6729,8 +6887,13 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     // A SARIF log is one document whatever the number of inputs; its results start empty.
     let sarif = args.format == Format::Sarif;
     let mut results_written = false;
+    let mut diff_empty = false;
     let changed = match &args.changed_lines {
-        Some(diff) => Some(changed_lines::read(diff)?),
+        Some(diff) => {
+            let changes = changed_lines::read(diff)?;
+            diff_empty = changes.empty;
+            Some(judge_moves(check, changes.files))
+        }
         None => None,
     };
     let paths = if changed.is_none() {
@@ -6738,7 +6901,10 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     } else {
         None
     };
-    let mut tally = Tally::default();
+    let mut tally = Tally {
+        diff_empty,
+        ..Tally::default()
+    };
     let fatal = |error: Failure| match error {
         Failure::Fatal(error) => error,
         Failure::Input(problem) => problem.into(),
@@ -7418,6 +7584,54 @@ fn run_batch(args: &Args, check: &Check, stdout: &mut Stdout) -> Result<u8, CliE
     }
     stdout.flush_all().map_err(fatal)?;
     Ok(tally.exit())
+}
+
+/// The diff's files with each rename and copy judged: one that carries content out of the
+/// reach of one verdict source (a `skip` line, a path line or the file's policy line) into
+/// another's has every line checked, with why, since the lines it brings were never judged
+/// where they now stand; one within a verdict source keeps its added lines, and with none is
+/// left out, as before.
+fn judge_moves(
+    check: &Check,
+    files: Vec<changed_lines::ChangedFile>,
+) -> Vec<changed_lines::ChangedFile> {
+    let paths: &[PathPolicy] = match check {
+        Check::Policy { paths, .. } => paths,
+        _ => &[],
+    };
+    let judge = |name: &OsStr| path_policy(paths, name).map(|line| line.label.as_str());
+    let words = |name: &OsStr| match path_policy(paths, name) {
+        Some(line) if line.checked.is_none() => format!(
+            "{} ({} skip) leaves out",
+            line.label,
+            String::from_utf8_lossy(&line.pattern)
+        ),
+        Some(line) => format!(
+            "{} ({}) judges",
+            line.label,
+            String::from_utf8_lossy(&line.pattern)
+        ),
+        None => "the policy file's policy line judges".to_owned(),
+    };
+    files
+        .into_iter()
+        .filter_map(|mut file| {
+            let Some((from, copy)) = &file.from else {
+                return Some(file);
+            };
+            if judge(from) != judge(&file.path) {
+                file.whole = Some(format!(
+                    "{} from {}, which {}",
+                    if *copy { "copied" } else { "renamed" },
+                    quote(from),
+                    words(from)
+                ));
+                return Some(file);
+            }
+            let kept = !file.added.is_empty() || file.left_out.is_some() || file.binary;
+            kept.then_some(file)
+        })
+        .collect()
 }
 
 /// The command that checks `paths` whole with the policy and input options as given, to see

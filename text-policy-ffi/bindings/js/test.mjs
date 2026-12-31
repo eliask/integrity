@@ -766,7 +766,7 @@ test("the README's JavaScript reference names every call with its real parameter
   assert.deepEqual([...listed].sort(), [...named].sort());
 });
 
-test("Policy.parse reads the bytes of a policy file, UTF-8 or not", () => {
+test("Policy.parse reads a pinned string's bytes, UTF-8 or not", () => {
   const pinned = withPolicy(LABEL_ANY, (policy) => policy.policyString());
   const parsed = tp.Policy.parse(new TextEncoder().encode(pinned));
   try {
@@ -931,7 +931,8 @@ test("policy strings parse, build and refuse like the vectors", async () => {
         error instanceof TextPolicyError &&
         error.status === STATUS_POLICY_ERROR &&
         error.kind > 0 &&
-        error.message.includes("(bytes "),
+        error.message.includes("(bytes ") &&
+        !error.message.includes("parse_or_expand"),
       name,
     );
     const pinned = tp.Policy.parse(entry.pinned);
@@ -941,6 +942,10 @@ test("policy strings parse, build and refuse like the vectors", async () => {
       pinned.dispose();
     }
   }
+  assert.throws(
+    () => tp.Policy.parse("prose:any"),
+    (error) => error.message.includes("pin it with Policy.build"),
+  );
   const prose = vectors.valid["prose-any"].string;
   const start = prose.length - 16;
   assert.throws(
