@@ -133,7 +133,7 @@ def text_inspect(binary, args, cwd=None, stdin=None):
 def compact(doc):
     """Keep what a finding needs: path, outcome, the places and counts; drop the policy block."""
     out = {k: doc[k] for k in ("path", "outcome", "exit") if k in doc}
-    for key in ("places", "changed_lines", "error"):
+    for key in ("places", "changed_lines", "error", "name_refused"):
         if key in doc:
             out[key] = doc[key]
     if "refusal" in doc:
@@ -775,13 +775,38 @@ def refused_places(report):
     if report.get("outcome") != "refuse":
         return []
     items = report.get("places", {}).get("items", [])
-    places = []
+    places = [(report["path"], "file-name", scalar) for scalar in name_scalars(report)]
     for item in [i for i in items if i.get("changed")] or items:
         for rule in item["rules"]:
             rule = "encoding" if rule.startswith("invalid_encoding") else rule.split("@")[0]
             scalar = item["message"].split(" ")[0] if item["message"].startswith("U+") else ""
             places.append((report["path"], rule, scalar))
     return places
+
+
+NAME_REFUSED = re.compile(r"refused: the file name holds (.*); rename the file, or give its path a line in \.text-policy")
+NAME_PLACE = re.compile(r"(U\+[0-9A-F]{4,6}) [A-Z0-9 -]+(?: \([A-Z0-9 -]+\))*(?: \(\d+ in a row\))? \([a-z0-9@, -]+\)")
+
+
+def name_scalars(report):
+    """The characters for which the policy refused a file's name, as U+XXXX, read from the
+    report's `name_refused`, which text-inspect writes for a reader; a name that is not UTF-8
+    gives "". Fails on a refusal it cannot read, so a changed wording cannot drop a place."""
+    if "name_refused" not in report:
+        return []
+    found = NAME_REFUSED.search(report["name_refused"])
+    if not found:
+        raise SystemExit(f"cannot read the name refusal of {report['path']!r}: {report['name_refused']!r}")
+    body, scalars = found.group(1), []
+    while body:
+        place = NAME_PLACE.match(body)
+        if not place:
+            if body.startswith("invalid UTF-8 (encoding)"):
+                return scalars + [""]
+            raise SystemExit(f"cannot read the name refusal of {report['path']!r} at {body!r}")
+        scalars.append(place.group(1))
+        body = body[place.end():].removeprefix(", ")
+    return scalars
 
 
 def replay_places(prefix):

@@ -11,6 +11,12 @@
 # kind a, else b, else c. `what` names the class in the evidence page's tables.
 
 [[class]]
+id = "file-name"
+kind = "a"
+what = "Hidden characters in a file name"
+rules = ["file-name"]
+
+[[class]]
 id = "test-data"
 kind = "c"
 what = "Test data"
