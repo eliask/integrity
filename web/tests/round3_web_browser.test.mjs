@@ -160,7 +160,7 @@ test("the debugger after the third field trial", async () => {
     await cdp.waitFor(`() => document.querySelector('[data-role="result-violations-note"]')`, "the note");
     assert.equal(
       await read('[data-role="result-violations-note"]'),
-      "This text has 600 rule matches against the policy (one place can match several rules); the page lists the first 64.",
+      "This text has 300 rule matches against the policy (one place can match several rules); the page lists the first 64.",
     );
 
     // 3d-013: a file is refused "as the file is", a pasted text "as pasted".

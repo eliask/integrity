@@ -931,7 +931,7 @@ test("Increment E full Chromium suite: resumable malformed scans, folded floods,
     // Also verify standalone line-start RLO stem in bidi-override-filename sits at line start within 1px
     await selectExample(
       "bidi-override-filename",
-      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Direction controls')",
+      "() => document.querySelector('[data-part=\"decision\"]')?.textContent?.includes('Direction overrides')",
     );
     const rloStemCheck = await cdp.evaluate(`(() => {
       const mirrorNode = document.querySelector('[data-role="text-mirror"]').firstChild;

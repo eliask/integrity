@@ -107,7 +107,7 @@ const BASELINE_BUDGETS = {
   flores_multilingual_admit: 5_418_000n,
   policy_build_first: 176_000n,
   policy_build_repeat: 18_000n,
-  policy_build_second: 242_000n,
+  policy_build_second: 249_000n,
   policy_parse_tp1: 216_000n,
 };
 
@@ -127,7 +127,7 @@ const SIMD_BUDGETS = {
   flores_multilingual_admit: 5_062_000n,
   policy_build_first: 171_000n,
   policy_build_repeat: 17_000n,
-  policy_build_second: 240_000n,
+  policy_build_second: 247_000n,
   policy_parse_tp1: 210_000n,
 };
 

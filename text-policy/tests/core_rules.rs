@@ -4430,6 +4430,32 @@ fn label_keeps_a_no_break_space_that_carries_a_mark() {
     );
 }
 
+/// A permit on one direction-control rule admits exactly its characters, under a writing-system
+/// repertoire too: the repertoire leaves them to the rules, and the other two rules still refuse
+/// theirs.
+#[test]
+fn permitting_embeddings_admits_embeddings_and_nothing_else() {
+    for preset in [PresetId::LABEL, PresetId::SOURCE] {
+        let policy = PolicyBuilder::new(Edition::U18)
+            .preset(preset)
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
+            .action(RuleId::DIRECTION_EMBEDDINGS, Action::Permit)
+            .build()
+            .unwrap();
+        assert!(passes(&policy, "abc \u{202B}x\u{202C}"), "{preset}");
+        assert_eq!(
+            witnesses(&refuse(&policy, "abc \u{202E}x")),
+            ["direction-overrides E[4,7)"],
+            "{preset}"
+        );
+        assert_eq!(
+            witnesses(&refuse(&policy, "abc \u{2067}x\u{2069}")),
+            ["direction-isolates E[4,7)", "direction-isolates E[8,11)"],
+            "{preset}"
+        );
+    }
+}
+
 /// A repair that moves a U+200C into the cluster before it changes nothing a reader sees, so it
 /// is no grapheme conflict: under `label` a stray non-joiner after a tab or a soft hyphen is
 /// judged as if the tab or soft hyphen had not been there.

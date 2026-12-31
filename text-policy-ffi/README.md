@@ -374,13 +374,12 @@ int main(void) {
 ```
 
 ```text
-tp1:u18.0r1:any:apostrophe-variants@1=re ... :422f96dd5f289620
+tp1:u18.0r1:any:apostrophe-variants@1=re ... :110518520504d3a5
 accept "Café de Paris"
-refuse: 2 violations
+refuse: 1 violations
   direction-overrides@1 at bytes 5..8
-  invisibles@1 at bytes 5..8
   tell the person: the value contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE). Remove the override: right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
-{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"direction-overrides@1"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles@1"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"direction-overrides@1"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles@1"}}],"total":2,"truncated":false}}
+{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"direction-overrides@1"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"direction-overrides@1"}}],"total":1,"truncated":false}}
 inspection TP_STATUS_OK, outcome 1
 ```
 
@@ -388,14 +387,12 @@ A later 1.x library may replace or drop tier 7. The same program, unchanged, the
 
 <!-- packaged example output without tier 7: c -->
 ```text
-tp1:u18.0r1:any:apostrophe-variants@1=re ... :422f96dd5f289620
+tp1:u18.0r1:any:apostrophe-variants@1=re ... :110518520504d3a5
 accept "Café de Paris"
-refuse: 2 violations
+refuse: 1 violations
   direction-overrides@1 at bytes 5..8
   tell the person: Remove the override: right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
-  invisibles@1 at bytes 5..8
-  tell the person: Remove the invisible character; if it is inside a word, retyping the word removes it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
-{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"direction-overrides@1"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles@1"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"direction-overrides@1"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles@1"}}],"total":2,"truncated":false}}
+{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"direction-overrides@1"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"direction-overrides@1"}}],"total":1,"truncated":false}}
 no inspection: this library has no experimental tier 7 with inspection-experimental-3
 ```
 

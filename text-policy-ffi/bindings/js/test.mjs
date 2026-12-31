@@ -801,8 +801,9 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
     const pinned = policy.policyString();
     assert.equal(
       pinned.slice(0, pinned.lastIndexOf(":")),
-      `tp1:${EDITION_ID}:greek-text@1+latin-text@1:direction-overrides@1=reject,bom=strip,bytes=0..,` +
-        "controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject," +
+      `tp1:${EDITION_ID}:greek-text@1+latin-text@1:bom=strip,bytes=0..,` +
+        "controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject," +
+        "direction-isolates@1=reject,direction-overrides@1=reject,emoji@1=reject," +
         "excessive-marks@1=reject,graphemes=..80,ideographic-space@1=reject,invisibles@1=reject," +
         "non-nfc@1=repair," +
         "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject," +
