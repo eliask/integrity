@@ -20,5 +20,7 @@ ext/standard/tests/strings/printf_64bit.phpt skip
 ext/gd/libgd/gdtestft.c skip
 # Libtool's generated script colours its output.
 build/ltmain.sh skip
+# PEAR's installer, which .gitattributes marks binary: a PHP stub, then the archive's bytes.
+pear/install-pear-nozlib.phar skip
 # Tests of ideographic spaces and code points outside Unicode's assignments.
 ext/*/tests/** tp1:u18.0r1:any:blank-substitutes@1=reject,bom=strip,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,invisibles@1=reject,nonstandard-separators@1=reject,object-replacements@1=reject,soft-hyphens@1=reject,source-controls@1=reject,tag-payloads@1=reject,word-joiners@1=reject:76eb93fc7be92941

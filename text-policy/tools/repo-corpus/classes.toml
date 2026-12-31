@@ -26,6 +26,13 @@ paths = ["**/test/**", "**/tests/**", "**/Test/**", "**/testdata/**", "**/testsu
          "**/test_*.py", "**/*_test.go"]
 
 [[class]]
+id = "binary-without-nul"
+kind = "c"
+what = "Binary files without a NUL byte"
+members = ["php_php-src", "organicmaps_organicmaps"]
+paths = ["pear/install-pear-nozlib.phar", "data/drules_proto*.bin"]
+
+[[class]]
 id = "legacy-encoding"
 kind = "c"
 what = "Legacy encodings"
@@ -37,7 +44,7 @@ kind = "c"
 what = "Generated and vendored files"
 paths = ["**/configure", "**/configure.orig", "build/ltmain.sh", "doc/*.0", "doc/*.info",
          "po/en@boldquot.po", ".yarn/releases/**", "deps/crates/vendor/**", "libgrust/rustc-lib/**",
-         "resources/lib/**"]
+         "resources/lib/**", "dist/**"]
 
 [[class]]
 id = "stray-file"

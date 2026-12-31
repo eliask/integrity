@@ -6,7 +6,7 @@
 [run]
 # Every scan, replay and value check uses text-inspect and the C library that repo_corpus.py
 # builds from this commit of this repository; run it from a checkout of this commit.
-text_inspect = "c270ca1edc6b400b41c14d30096d3186ac5f555a"
+text_inspect = "ad1154a2f433385b11cd68ed732471ad7f90a981"
 # The selection below was measured with text-inspect facts from this commit.
 measured_with = "c18686ddf053d0c768422fc66d6796d10a9468fc"
 # Unicode-spanning members replay their commits since this date with source, from clones
