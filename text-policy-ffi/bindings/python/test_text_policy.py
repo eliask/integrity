@@ -824,7 +824,7 @@ class TestTextPolicyBindings(unittest.TestCase):
 
         with self.assertRaises(tp.TextPolicyError) as ctx:
             tp.Policy.parse("prose:any")
-        self.assertIn("build the policy with Policy.build", str(ctx.exception))
+        self.assertIn("pin it with Policy.build", str(ctx.exception))
 
         prose = POLICY_STRING_VECTORS["valid"]["prose-any"]["string"]
         changed = prose[:-1] + ("0" if prose[-1] != "0" else "1")

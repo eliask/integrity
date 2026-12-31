@@ -944,7 +944,7 @@ test("policy strings parse, build and refuse like the vectors", async () => {
   }
   assert.throws(
     () => tp.Policy.parse("prose:any"),
-    (error) => error.message.includes("build the policy with Policy.build"),
+    (error) => error.message.includes("pin it with Policy.build"),
   );
   const prose = vectors.valid["prose-any"].string;
   const start = prose.length - 16;

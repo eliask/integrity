@@ -1491,8 +1491,11 @@ fn policy_strings_parse_build_and_refuse_like_the_vectors() {
         assert!(message.contains("(bytes "), "{name}: {message}");
         // Only Rust has Policy::parse_or_expand; a binding is told its own route.
         assert!(!message.contains("parse_or_expand"), "{name}: {message}");
-        if message.contains("this is a short form") {
-            assert!(message.contains("Policy.build"), "{name}: {message}");
+        if message.contains("a short form") {
+            assert!(
+                message.contains("pin it with Policy.build"),
+                "{name}: {message}"
+            );
         }
         let pinned_text = text(entry, "pinned");
         let (status, handle, message, _) = parse(&pinned_text);
