@@ -1756,8 +1756,9 @@ class Policy:
         pinned: str | bytes | bytearray | memoryview,
         lib_path: str | os.PathLike[str] | None = None,
     ) -> Policy:
-        """Parse a pinned `tp1:` string, as `policy_string` gives it, from a `str` or from the
-        bytes of a policy file, which need not be UTF-8.
+        """Parse a pinned `tp1:` string, as `policy_string` gives it, from a `str` or from its
+        bytes as stored, which need not be UTF-8. The string has no line ending: a file that
+        `text-inspect --print-policy-string` writes ends in one LF, so remove it first.
 
         Every other spelling is refused, including a short form such as `prose:any`, with a
         `TextPolicyError` whose `kind` says what is wrong and `span` which bytes show it. Make a

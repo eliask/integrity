@@ -188,18 +188,23 @@ refusal. --line-endings crlf writes each line ending of the accepted text as CR 
 lf, the default, writes it as accepted. Never redirect onto the input (text-inspect ... f > f): the shell
 empties f before text-inspect reads it, and text-inspect refuses the run (exit 2).
 --print-policy-string with a POLICY prints its pinned tp1: string instead of checking input.
---changed-lines DIFF takes the inputs from a unified diff (git diff -U0 BASE...HEAD, or - for
-standard input), checks each changed file whole and lists and fails only the places on lines
-the diff adds; places on other lines are counted in one line, with the command that checks
-those files whole, and a file refused only there passes (outcome pass-on-changed-lines, exit
-0). A file the diff records as binary and a submodule are named as not checked. Run it at the
+--changed-lines DIFF takes the inputs from a unified diff (git diff -U0 --no-color
+BASE...HEAD, or - for standard input), checks each changed file whole and lists and fails only
+the places on lines the diff adds; places on other lines are counted in one line, with the
+command that checks those files whole, and a file refused only there passes (outcome
+pass-on-changed-lines, exit 0). Input that is not a diff (no diff --git or +++ header, or
+colour escapes) is refused (exit 2), and so is a file whose added lines differ from the diff's,
+as when another commit is checked out. A file the diff records as binary is probed as
+--skip-binary probes and checked on every line when it is text, and so is a rename or copy out
+of another path line's reach; a link and a submodule are named as not checked. Run it at the
 top of the repository.
 
 Examples:
   text-inspect --policy prose notes.txt
   text-inspect --policy label --allow latin-text --limit graphemes=1..64 name.txt
   text-inspect --policy prose -o clean.txt draft.txt
-  git diff -U0 origin/main...HEAD | text-inspect --policy source --changed-lines -
+  git diff -U0 --no-color origin/main...HEAD > change.diff &&
+    text-inspect --policy source --changed-lines change.diff
 text-inspect --help lists the rule, preset and pack IDs.
 ";
 
@@ -343,8 +348,11 @@ there is no FILE, read as bytes and checked as a file is, so a leading U+FEFF is
 A list entry is a literal path, so an entry - is a file of that name.
 --stdin-filename NAME names standard input in reports. --skip-binary leaves unchecked, and
 names as not checked, each input with a NUL byte in its first 8,000 bytes (git's definition of
-binary), read without reading the rest, and each that is not a regular file, such as a
-directory or a named pipe (outcome skipped, exit 0). A file without a NUL byte there that is
+binary), read without reading the rest, unless it reads as UTF-16 (a byte-order mark, or NUL
+bytes beside ASCII characters), which is checked in that encoding, and each that is not a
+regular file, such as a directory or a named pipe (outcome skipped, exit 0). With a policy,
+each input's name, as given, is checked too, and a name the policy refuses refuses the input,
+whose contents are reported as well. A file without a NUL byte there that is
 not valid UTF-8 is checked as text and refused with its encoding hint. Put --
 before a FILE that starts with -, but a FILE argument - is standard input even after --: name
 a file called - as ./-. --changed-lines DIFF checks the files a diff changes and
@@ -433,9 +441,11 @@ Outcomes (JSON \"outcome\" and exit status):
   pass-on-changed-lines
                  0  --changed-lines: the policy refuses only lines the diff does not add
   skipped        0  not checked: --skip-binary and a NUL byte in the first 8,000 bytes or
-                    no regular file, or --changed-lines and a link, binary file or submodule
+                    no regular file, or --changed-lines and a link, a binary file with a NUL
+                    byte there, or a submodule
   attention      1  inspect found a warning, or a terminal target found something
-  refuse         1  the policy refuses the input, including malformed input at ingress
+  refuse         1  the policy refuses the input or its name, including malformed input at
+                    ingress
   changed        1  --require-unchanged and the policy would repair or a cleaning change it
   invalid        1  inspect, measure, anatomy or a terminal target read malformed input
   different      1  compare found a differing byte

@@ -818,8 +818,14 @@ class TestTextPolicyBindings(unittest.TestCase):
                 self.assertEqual(ctx.exception.status, tp.STATUS_POLICY_ERROR)
                 self.assertIsInstance(ctx.exception.kind, tp.PolicyErrorKind)
                 self.assertIn("(bytes ", str(ctx.exception))
+                # Only Rust has Policy::parse_or_expand; Python is told its own route.
+                self.assertNotIn("parse_or_expand", str(ctx.exception))
                 with tp.Policy.parse(entry["pinned"]) as policy:
                     self.assertEqual(policy.policy_string, entry["pinned"])
+
+        with self.assertRaises(tp.TextPolicyError) as ctx:
+            tp.Policy.parse("prose:any")
+        self.assertIn("pin it with Policy.build", str(ctx.exception))
 
         prose = POLICY_STRING_VECTORS["valid"]["prose-any"]["string"]
         changed = prose[:-1] + ("0" if prose[-1] != "0" else "1")

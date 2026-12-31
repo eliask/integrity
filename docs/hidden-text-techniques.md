@@ -27,7 +27,7 @@ Run `text-inspect --policy source FILE` on untrusted text bound for a language m
 
 - **What it does.** Direction controls display text in a different order from the one the program reads.
 - **Status.** Direction controls: closed. Direction marks: closed except in `prose`.
-- **How.** `bidi-controls`; `direction-marks`. [Bidi controls](failure-classes.md#bidi-controls).
+- **How.** `direction-overrides`, `direction-isolates` and `direction-embeddings`; `direction-marks`. [Bidi controls](failure-classes.md#bidi-controls).
 - **See it.** `printf 'a\u202Eb' | text-inspect --policy source` is refused; `printf 'a\u200Fb' | text-inspect --policy prose` passes.
 
 ## Homoglyphs inside a word

@@ -1993,6 +1993,7 @@ fn help_pages_cover_each_operation_with_examples_that_parse() {
         std::fs::write(dir.join(name), "Caf\u{00E9} name, with a longer line\n").unwrap();
     }
     std::fs::write(dir.join("export.txt"), b"\xFF\xFEa\0b\0").unwrap();
+    std::fs::write(dir.join("change.diff"), b"").unwrap();
     let policy = command()
         .args([
             "--print-policy-string",
@@ -2040,16 +2041,24 @@ fn help_pages_cover_each_operation_with_examples_that_parse() {
                 "{ask:?}"
             );
         }
-        let examples: Vec<&str> = page
+        // Each example, with a line that ends in && joined to the next.
+        let mut examples: Vec<String> = Vec::new();
+        for line in page
             .lines()
             .skip_while(|line| *line != "Examples:")
             .skip(1)
             .take_while(|line| line.starts_with("  "))
-            .collect();
+        {
+            match examples.last_mut() {
+                Some(last) if last.ends_with("&&") => last.push_str(line),
+                _ => examples.push(line.to_owned()),
+            }
+        }
         assert!((2..=4).contains(&examples.len()), "{topic}: {examples:?}");
-        for example in examples {
-            // The command after any pipe into it, without a redirection of its output.
+        for example in &examples {
+            // The command after any pipe or && into it, without a redirection of its output.
             let command_line = example.rsplit("| ").next().unwrap();
+            let command_line = command_line.rsplit("&& ").next().unwrap();
             let command_line = command_line.split(" > ").next().unwrap();
             let mut words = command_line.split_whitespace();
             assert_eq!(words.next(), Some("text-inspect"), "{example}");
@@ -2115,12 +2124,19 @@ fn policy_files_take_line_endings_comments_and_blank_lines_and_name_other_defect
         ("# only a comment\n".to_owned(), "it holds no policy string"),
         (
             "prose:any\n".to_owned(),
-            "a policy file holds a pinned tp1: string",
+            "line 1: \"prose:any\" is a short form, which names no edition; a policy file holds \
+             pinned tp1: strings, so write the one text-inspect --print-policy-string \
+             --policy-string prose:any prints",
         ),
     ] {
         std::fs::write(&file, &contents).unwrap();
         let stderr = usage_error(&["--policy", file.to_str().unwrap(), input.to_str().unwrap()]);
         assert!(stderr.contains(expected), "{contents:?}: {stderr}");
+        // Only Rust has Policy::parse_or_expand; the inspector names its own route.
+        assert!(
+            !stderr.contains("parse_or_expand"),
+            "{contents:?}: {stderr}"
+        );
     }
 }
 
@@ -2206,11 +2222,19 @@ fn path_lines_give_the_paths_they_match_their_own_policy_or_leave_them_out() {
             "po/* skip extra",
             "line 2: more than a pattern and a policy",
         ),
-        ("po/* prose:any", "a policy file holds a pinned tp1: string"),
+        (
+            "po/* prose:any",
+            "line 2: \"prose:any\" is a short form, which names no edition",
+        ),
+        (
+            "po/* source",
+            "so write the one text-inspect --print-policy-string --policy-string source prints",
+        ),
     ] {
         std::fs::write(&file, format!("{source}\n{line}\n")).unwrap();
         let stderr = usage_error(&["--policy", file.to_str().unwrap(), input.to_str().unwrap()]);
         assert!(stderr.contains(expected), "{line}: {stderr}");
+        assert!(!stderr.contains("parse_or_expand"), "{line}: {stderr}");
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -3716,7 +3740,8 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
         text(&output),
         format!(
             "::error file=a%2Cb%3Ac%25.rs,line=2,col=1,title=direction-overrides::U+202E \
-             RIGHT-TO-LEFT OVERRIDE\n\
+             RIGHT-TO-LEFT OVERRIDE; to preview a cleaning: text-inspect clean --policy source \
+             --remove direction-controls 'a,b:c%25.rs'\n\
              ::error file=missing.rs::cannot read \"missing.rs\" ({})\n\
              checked 3 inputs under `source` (2 annotations): 1 refused, 1 unreadable, 1 passed\n\
              - refused: `a,b:c%.rs`\n\
@@ -3725,7 +3750,8 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
         )
     );
     // A name with a control character is escaped, so it cannot act on a terminal or a log, and
-    // a notice says the annotation may not attach to the file, whose real name differs.
+    // a notice says the annotation may not attach to the file, whose real name differs. The
+    // policy refuses the name itself, on the file.
     let output = pipe(
         &[
             "--format",
@@ -3738,13 +3764,27 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
         ],
         b"\x01",
     );
+    let lines: Vec<&str> = text(&output).lines().collect();
+    assert_eq!(lines.len(), 3, "{}", shown(&output));
     assert_eq!(
-        text(&output),
-        "::error file=evil\\u{001B}[31m%0A%3A%3Aerror%3A%3Ax,line=1,col=1,title=controls::U+0001 \
-         START OF HEADING\n\
-         ::notice title=text-inspect::the name evil\\u{001B}[31m\\u{000A}::error::x holds \
+        lines[0],
+        "::error file=evil\\u{001B}[31m%0A%3A%3Aerror%3A%3Ax,title=file name::Selected checks \
+         (rejects controls): refused: the file name holds U+001B ESCAPE (controls), U+000A LINE \
+         FEED (LF) (controls); rename the file, or give its path a line in .text-policy"
+    );
+    assert!(
+        lines[1].starts_with(
+            "::error file=evil\\u{001B}[31m%0A%3A%3Aerror%3A%3Ax,line=1,col=1,title=controls::\
+             U+0001 START OF HEADING"
+        ),
+        "{}",
+        shown(&output)
+    );
+    assert_eq!(
+        lines[2],
+        "::notice title=text-inspect::the name evil\\u{001B}[31m\\u{000A}::error::x holds \
          characters that act or hide, so its annotations name it escaped and may not attach to the \
-         file\n"
+         file"
     );
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -3819,7 +3859,8 @@ fn github_annotations_say_what_they_left_out_and_keep_every_status() {
     assert_eq!(
         out,
         "::error file=new.rs,line=1,col=2,title=direction-overrides::U+202E \
-         RIGHT-TO-LEFT OVERRIDE\n"
+         RIGHT-TO-LEFT OVERRIDE; to preview a cleaning: text-inspect clean --policy source \
+         --remove direction-controls new.rs\n"
     );
     let (code, out) = run(&["compare", "old.rs", "new.rs"]);
     assert_eq!(code, Some(1));
@@ -6019,7 +6060,13 @@ fn a_refused_direction_mark_gets_no_removal_command() {
     let source = text(&pipe(&["--policy", "source", "-"], input)).to_owned();
     assert!(!source.contains("--remove direction-marks"), "{source}");
     assert!(
-        source.contains("check it with the marks permitted, giving it the same text on standard input: text-inspect --policy source --permit direction-marks -"),
+        source.contains(
+            "check it with direction marks permitted, giving it the same text on standard input: \
+             text-inspect --policy source --permit direction-marks -, and give its directory a \
+             path line in .text-policy with the policy that text-inspect --print-policy-string \
+             --policy source --permit direction-marks --permit soft-hyphens --permit \
+             word-joiners prints\n"
+        ),
         "{source}"
     );
     // With another refusal, the cleaning covers the rest and leaves the mark to the reader.
@@ -6036,7 +6083,71 @@ fn a_refused_direction_mark_gets_no_removal_command() {
         both.contains("would still refuse direction-marks (1 place)"),
         "{both}"
     );
-    assert!(both.contains("check it with the marks permitted"), "{both}");
+    assert!(
+        both.contains("check it with direction marks permitted"),
+        "{both}"
+    );
+}
+
+/// Every refusal names a next step: a soft hyphen and a word joiner get their cleaning and the
+/// localization hint and path line a direction mark gets, since a translation's path line
+/// permits all three, and an ideographic space its replacement with a space; GitHub annotations
+/// carry the same step.
+#[test]
+fn layout_controls_and_ideographic_spaces_get_a_next_step() {
+    let check = |input: &str, args: &[&str]| {
+        let mut all = vec!["--policy", "source", "--stdin-filename", "po/de.po"];
+        all.extend_from_slice(args);
+        all.push("-");
+        text(&pipe(&all, input.as_bytes())).to_owned()
+    };
+    let path_line = "and give its directory a path line in .text-policy with the policy that \
+                     text-inspect --print-policy-string --policy source --permit direction-marks \
+                     --permit soft-hyphens --permit word-joiners prints";
+    for (input, cleaning, what, permit) in [
+        (
+            "Silben\u{00AD}trennung\n",
+            "--remove U+00AD",
+            "a soft hyphen marks where a long word may break",
+            "--permit soft-hyphens",
+        ),
+        (
+            "a\u{2060}b\n",
+            "--remove U+2060",
+            "a word joiner keeps a line from breaking",
+            "--permit word-joiners",
+        ),
+    ] {
+        let report = check(input, &[]);
+        assert!(
+            report.contains(&format!(
+                "to preview a cleaning: text-inspect clean --policy source {cleaning} po/de.po\n"
+            )),
+            "{report}"
+        );
+        assert!(
+            report.contains(&format!(
+                "  {what}; if the file is reviewed localization data, check it with"
+            )),
+            "{report}"
+        );
+        assert!(
+            report.contains(&format!(
+                "text-inspect --policy source {permit} po/de.po, {path_line}"
+            )),
+            "{report}"
+        );
+        let github = check(input, &["--format", "github"]);
+        assert!(github.contains(path_line), "{github}");
+    }
+    let report = check("a\u{3000}b\n", &[]);
+    assert!(
+        report.contains(
+            "to preview a cleaning: text-inspect clean --policy source --replace U+3000=SPACE \
+             po/de.po\n"
+        ),
+        "{report}"
+    );
 }
 
 /// A byte-order mark before the #! of a script gets no advice to read it as the signature, which
@@ -6243,9 +6354,9 @@ fn near_misses_get_a_suggestion_and_labels_and_anatomy_say_only_what_adds() {
 }
 
 /// A diff that adds line 3 of `a.rs` and line 1 of `b.rs`, and touches `c.rs` only on line 2.
-const CHANGE: &[u8] = b"diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -3 +3 @@\n-x\n+y\n\
-diff --git a/b.rs b/b.rs\nnew file mode 100644\n--- /dev/null\n+++ b/b.rs\n@@ -0,0 +1 @@\n+z\n\
-diff --git a/c.rs b/c.rs\n--- a/c.rs\n+++ b/c.rs\n@@ -1,0 +2 @@\n+w\n\
+const CHANGE: &str = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -3 +3 @@\n-x\n+c\u{202E}d\n\
+diff --git a/b.rs b/b.rs\nnew file mode 100644\n--- /dev/null\n+++ b/b.rs\n@@ -0,0 +1 @@\n+e\u{200B}f\n\
+diff --git a/c.rs b/c.rs\n--- a/c.rs\n+++ b/c.rs\n@@ -1,0 +2 @@\n+ok\n\
 diff --git a/gone.rs b/gone.rs\ndeleted file mode 100644\n--- a/gone.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-v\n";
 
 /// A pull request that bumps a submodule changes one line of a gitlink, mode 160000, which names
@@ -6298,7 +6409,7 @@ fn changed_lines_report_and_fail_only_what_the_diff_adds() {
     let dir = scratch(
         "changed-lines",
         &[
-            ("change.diff", CHANGE),
+            ("change.diff", CHANGE.as_bytes()),
             // A zero width space on line 1, which the diff does not touch, and an override on
             // line 3, which it adds.
             ("a.rs", "a\u{200B}b\nok\nc\u{202E}d\n".as_bytes()),
@@ -6411,8 +6522,8 @@ fn changed_lines_fail_when_matches_past_the_kept_ones_may_be_on_a_changed_line()
     let many = "\u{200B}".repeat(70);
     let file = format!("{many}\nok\n");
     let early = format!("ok\n{many}\n");
-    let diff = b"--- a/f.rs\n+++ b/f.rs\n@@ -2 +2 @@\n-x\n+y\n";
-    let first = b"--- a/f.rs\n+++ b/f.rs\n@@ -1 +1 @@\n-x\n+y\n";
+    let diff = b"--- a/f.rs\n+++ b/f.rs\n@@ -2 +2 @@\n-x\n+ok\n";
+    let first = b"--- a/f.rs\n+++ b/f.rs\n@@ -1 +1 @@\n-x\n+ok\n";
     let dir = scratch(
         "changed-lines-cut",
         &[
@@ -6462,7 +6573,7 @@ fn changed_lines_fail_when_matches_past_the_kept_ones_may_be_on_a_changed_line()
 /// place a repair refuses, fails as incomplete instead of passing.
 #[test]
 fn changed_lines_fail_when_the_check_stopped_before_the_rules() {
-    let diff = b"--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1 @@\n+x\n";
+    let diff = b"--- a/f.txt\n+++ b/f.txt\n@@ -0,0 +1 @@\n+evil \xE2\x80\xAE\n";
     let dir = scratch(
         "changed-lines-early",
         &[
@@ -6510,7 +6621,7 @@ fn changed_lines_fail_when_the_check_stopped_before_the_rules() {
 /// the policy has any of those, while policies without them (such as source) still pass.
 #[test]
 fn changed_lines_fail_when_a_candidate_refusal_skips_output_checks_or_limits() {
-    let diff = b"--- a/f.txt\n+++ b/f.txt\n@@ -2 +2 @@\n-ok\n+new\n";
+    let diff = "--- a/f.txt\n+++ b/f.txt\n@@ -2 +2 @@\n-ok\n+a\u{0303}\u{200B}\u{0E01}\n";
     let dir = scratch(
         "changed-lines-candidate",
         &[
@@ -6521,7 +6632,7 @@ fn changed_lines_fail_when_a_candidate_refusal_skips_output_checks_or_limits() {
                 "f.txt",
                 "bad \u{202E}\na\u{0303}\u{200B}\u{0E01}\n".as_bytes(),
             ),
-            ("second.diff", diff),
+            ("second.diff", diff.as_bytes()),
         ],
     );
     let run = |extra: &[&str]| {
@@ -6579,6 +6690,11 @@ fn changed_lines_fail_when_a_candidate_refusal_skips_output_checks_or_limits() {
     std::fs::write(
         dir.join("f.txt"),
         "bad \u{202E}\nadded line over limit\n".as_bytes(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("second.diff"),
+        "--- a/f.txt\n+++ b/f.txt\n@@ -2 +2 @@\n-ok\n+added line over limit\n",
     )
     .unwrap();
     let limited = run(&["--policy", "source", "--limit", "bytes=..10"]);
@@ -6731,8 +6847,12 @@ fn excerpts_show_letters_raw_mark_the_finding_inline_and_escape_by_reader() {
         ],
         b"\x01",
     );
+    // The LF in the name is refused too, on the file, before its contents.
     assert!(
-        text(&named).starts_with("::error file=\u{05E9}%0Ax%2C\\u{200B}.txt,line=1,"),
+        text(&named).starts_with(
+            "::error file=\u{05E9}%0Ax%2C\\u{200B}.txt,title=file name::Selected checks (rejects \
+             controls): refused: the file name holds U+000A LINE FEED (LF) (controls)"
+        ),
         "{}",
         shown(&named)
     );
@@ -6763,7 +6883,8 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
     assert_eq!(results[0].field("level").text(), "error");
     assert_eq!(
         results[0].field("message").field("text").text(),
-        "U+202E RIGHT-TO-LEFT OVERRIDE"
+        "U+202E RIGHT-TO-LEFT OVERRIDE; to preview a cleaning: text-inspect \
+         clean --policy source --remove direction-controls bidi.rs"
     );
     let location = &results[0].field("locations").list()[0].field("physicalLocation");
     assert_eq!(
@@ -8321,8 +8442,13 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
     nul_at_8000[8_000] = 0;
     let mut big_nul = vec![b'a'; 20_000];
     big_nul[0] = 0;
-    // UTF-16LE BOM + "hi" has NUL bytes in the first 8,000 bytes.
+    // UTF-16LE BOM + "hi" has NUL bytes in the first 8,000 bytes, and so does UTF-16BE without
+    // a byte-order mark holding U+202E.
     let utf16le: &[u8] = &[0xFF, 0xFE, b'h', 0, b'i', 0];
+    let utf16be: Vec<u8> = "int x; // a\u{202E}b\n"
+        .encode_utf16()
+        .flat_map(u16::to_be_bytes)
+        .collect();
     let dir = scratch(
         "skip-binary-8000",
         &[
@@ -8330,6 +8456,7 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
             ("nul8000.txt", &nul_at_8000),
             ("big_nul.bin", &big_nul),
             ("utf16le.txt", utf16le),
+            ("utf16be.c", &utf16be),
         ],
     );
     std::fs::create_dir(dir.join("sub")).unwrap();
@@ -8382,7 +8509,8 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
     assert_eq!(rbig.status.code(), Some(0), "{}", text(&rbig));
     assert_eq!(Json::parse(&rbig.stdout).field("outcome").text(), "skipped");
 
-    // UTF-16LE with NUL in the first 8,000 bytes is skipped with its encoding hint.
+    // UTF-16 with NUL in the first 8,000 bytes is checked in that encoding, from its
+    // byte-order mark or from NUL bytes beside ASCII characters, not skipped.
     let ru16 = run(&[
         "--skip-binary",
         "--policy",
@@ -8392,13 +8520,30 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
         "utf16le.txt",
     ]);
     assert_eq!(ru16.status.code(), Some(0), "{}", text(&ru16));
-    let ju16 = Json::parse(&ru16.stdout);
-    assert_eq!(ju16.field("outcome").text(), "skipped");
+    assert_eq!(Json::parse(&ru16.stdout).field("outcome").text(), "pass");
+    let ru16 = run(&["--skip-binary", "--policy", "source", "utf16be.c"]);
+    assert_eq!(ru16.status.code(), Some(1), "{}", text(&ru16));
     assert!(
-        ju16.field("skipped").text().contains("UTF-16LE"),
+        text(&ru16).contains("utf16be.c:1:12: error[direction-overrides]: U+202E")
+            && text(&ru16).contains("text-inspect clean --policy source --encoding utf16be"),
         "{}",
-        ju16.field("skipped").text()
+        text(&ru16)
     );
+    // A program reading standard input gets the same probe, as the commit hook does.
+    let piped = command()
+        .current_dir(&dir)
+        .args([
+            "--skip-binary",
+            "--policy",
+            "source",
+            "--stdin-filename",
+            "u.c",
+            "-",
+        ])
+        .stdin(std::fs::File::open(dir.join("utf16be.c")).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(piped.status.code(), Some(1), "{}", text(&piped));
 
     // Non-regular entry (directory) stays skipped.
     let rdir = run(&[
@@ -9016,4 +9161,390 @@ fn naming_1b_floating_inputs_exact_outputs_edition_resolution_sarif_and_bom_stri
             .ends_with("#first-principles-rules"),
         "{bidi_rule:?}"
     );
+}
+
+/// `git` in `dir`, as a scratch repository needs it, with its standard output.
+#[cfg(unix)]
+fn git(dir: &std::path::Path, args: &[&str]) -> Vec<u8> {
+    let out = std::process::Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args([
+            "-c",
+            "init.defaultBranch=main",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    out.stdout
+}
+
+#[cfg(unix)]
+fn git_present() -> bool {
+    std::process::Command::new("git")
+        .arg("--version")
+        .output()
+        .is_ok()
+}
+
+/// Input that is not a unified diff checks nothing, so it is refused with its cause: a
+/// coloured diff, `--stat` or `--name-only` output, a source file given by mistake, or names
+/// with prefixes that cannot be told from a directory. An empty diff checks nothing and says so;
+/// git's mnemonic prefixes are read.
+#[cfg(unix)]
+#[test]
+fn changed_lines_refuse_what_is_not_a_diff_and_read_mnemonic_prefixes() {
+    if !git_present() {
+        return;
+    }
+    let dir = scratch("changed-lines-not-a-diff", &[("a.rs", b"one\n")]);
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
+    std::fs::write(dir.join("a.rs"), "one\na\u{202E}b\n").unwrap();
+    git(&dir, &["commit", "-q", "-a", "-m", "change"]);
+    let check = |diff: &[u8]| {
+        std::fs::write(dir.join("change.diff"), diff).unwrap();
+        command()
+            .current_dir(&dir)
+            .args(["--policy", "source", "--changed-lines", "change.diff"])
+            .output()
+            .unwrap()
+    };
+    for (args, cause) in [
+        (
+            &["-c", "color.diff=always", "diff", "-U0", "HEAD~1"][..],
+            "colour escape sequences (ESC)",
+        ),
+        (
+            &["diff", "--stat", "HEAD~1"],
+            "no diff --git or +++ file header",
+        ),
+        (
+            &["diff", "--name-only", "HEAD~1"],
+            "no diff --git or +++ file header",
+        ),
+        (
+            &[
+                "diff",
+                "-U0",
+                "--no-color",
+                "--src-prefix=old/",
+                "--dst-prefix=new/",
+                "HEAD~1",
+            ],
+            "the file names carry the prefixes old/ and new/",
+        ),
+    ] {
+        let out = check(&git(&dir, args));
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", shown(&out));
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(cause),
+            "{args:?}: {}",
+            shown(&out)
+        );
+    }
+    let out = check(b"fn main() {}\n");
+    assert_eq!(out.status.code(), Some(2), "{}", shown(&out));
+    let out = check(b"");
+    assert_eq!(out.status.code(), Some(0), "{}", shown(&out));
+    assert_eq!(text(&out), "checked 0 inputs (the diff is empty)\n");
+    let mnemonic = git(
+        &dir,
+        &[
+            "-c",
+            "diff.mnemonicPrefix=true",
+            "diff",
+            "-U0",
+            "--no-color",
+            "HEAD~1",
+        ],
+    );
+    std::fs::write(dir.join("a.rs"), "one\na\u{202E}b\nlater\n").unwrap();
+    let staged = git(
+        &dir,
+        &[
+            "-c",
+            "diff.mnemonicPrefix=true",
+            "diff",
+            "-U0",
+            "--no-color",
+        ],
+    );
+    assert!(String::from_utf8_lossy(&staged).contains("+++ w/a.rs"));
+    let out = check(&staged);
+    assert_eq!(out.status.code(), Some(0), "{}", shown(&out));
+    assert!(
+        text(&out).contains("a.rs: source: nothing refused on the changed lines"),
+        "{}",
+        shown(&out)
+    );
+    git(&dir, &["checkout", "-q", "a.rs"]);
+    let out = check(&mnemonic);
+    assert_eq!(out.status.code(), Some(1), "{}", shown(&out));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A rename or copy that carries content from where a skip line or another path line judges it
+/// to where another judges it is checked on every line, with why; one within the same path
+/// line adds no line and is left out. A file git diff records as binary gets the probe of
+/// --skip-binary: text, as a -diff attribute or UTF-16 makes it, is checked on every line.
+#[cfg(unix)]
+#[test]
+fn changed_lines_check_what_a_rename_or_a_binary_entry_carries() {
+    if !git_present() {
+        return;
+    }
+    let pin = text(
+        &command()
+            .args(["--print-policy-string", "--policy", "source"])
+            .output()
+            .unwrap(),
+    )
+    .to_owned();
+    let dir = scratch("changed-lines-moves", &[]);
+    std::fs::write(dir.join(".text-policy"), format!("{pin}fixtures/** skip\n")).unwrap();
+    std::fs::create_dir_all(dir.join("fixtures")).unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("fixtures/top.txt"), "one\nx\u{200F}y\nthree\n").unwrap();
+    std::fs::write(dir.join("fixtures/other.txt"), "x\u{200F}y\n").unwrap();
+    git(&dir, &["init", "-q"]);
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "base"]);
+    git(&dir, &["mv", "fixtures/top.txt", "src/evil.rs"]);
+    git(&dir, &["mv", "fixtures/other.txt", "fixtures/moved.txt"]);
+    std::fs::write(dir.join(".gitattributes"), "*.lock -diff\n").unwrap();
+    std::fs::write(dir.join("deps.lock"), "dep x\u{202E}y\n").unwrap();
+    let utf16: Vec<u8> = "int a; // x\u{202E}y\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    std::fs::write(dir.join("u16.c"), utf16).unwrap();
+    std::fs::write(dir.join("nul.c"), b"a\0b\xE2\x80\xAE\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "change"]);
+    let diff = git(&dir, &["diff", "-U0", "--no-color", "-M", "HEAD~1"]);
+    std::fs::write(dir.join(".git/change.diff"), &diff).unwrap();
+    let out = command()
+        .current_dir(&dir)
+        .args([
+            "--policy",
+            ".text-policy",
+            "--changed-lines",
+            ".git/change.diff",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", shown(&out));
+    for line in [
+        "src/evil.rs:2:2: error[direction-marks]: U+200F RIGHT-TO-LEFT MARK\n",
+        "src/evil.rs: every line checked: renamed from \"fixtures/top.txt\", which .text-policy \
+         line 2 (fixtures/** skip) leaves out\n",
+        "deps.lock:1:6: error[direction-overrides]: U+202E",
+        "deps.lock: every line checked: git diff records it as binary, so it has no lines, and \
+         it reads as text\n",
+        "u16.c:1:12: error[direction-overrides]: U+202E",
+        "nul.c: not checked: not text (a NUL byte at byte 1)\n",
+    ] {
+        assert!(text(&out).contains(line), "{line}\n{}", shown(&out));
+    }
+    // The rename within fixtures/ stays under its skip line and adds no line.
+    assert!(!text(&out).contains("moved.txt"), "{}", shown(&out));
+    // A copy out of the skipped directory, found with -C, is checked the same way.
+    std::fs::copy(dir.join("fixtures/moved.txt"), dir.join("src/copy.rs")).unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "copy"]);
+    let diff = git(&dir, &["diff", "-U0", "--no-color", "-C", "-C", "HEAD~1"]);
+    assert!(String::from_utf8_lossy(&diff).contains("copy from fixtures/moved.txt"));
+    std::fs::write(dir.join(".git/change.diff"), &diff).unwrap();
+    let out = command()
+        .current_dir(&dir)
+        .args([
+            "--policy",
+            ".text-policy",
+            "--changed-lines",
+            ".git/change.diff",
+        ])
+        .args(["--format", "github"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", shown(&out));
+    assert!(
+        text(&out).contains(
+            "::notice file=src/copy.rs,title=every line checked::copied from \
+             \"fixtures/moved.txt\", which .text-policy line 2 (fixtures/** skip) leaves out"
+        ),
+        "{}",
+        shown(&out)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The file must hold on each added line what the diff adds there, or the check would judge
+/// other text than the change: a file edited after the diff, or the base checked out, fails
+/// with exit 2 and what to do, where it used to pass.
+#[test]
+fn changed_lines_refuse_a_file_that_is_not_the_diffs_result() {
+    let diff = "--- a/f.rs\n+++ b/f.rs\n@@ -1,0 +2 @@\n+x\u{202E}y\n";
+    let dir = scratch(
+        "changed-lines-differs",
+        &[("f.rs", b"one\nclean\n"), ("change.diff", diff.as_bytes())],
+    );
+    let run = || {
+        command()
+            .current_dir(&dir)
+            .args(["--policy", "source", "--changed-lines", "change.diff"])
+            .output()
+            .unwrap()
+    };
+    let out = run();
+    assert_eq!(out.status.code(), Some(2), "{}", shown(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(
+            "f.rs: \"f.rs\" differs from the diff's result at line 2, so the check would judge \
+             other text than the change; check out the diff's head commit, with no edits after it"
+        ),
+        "{}",
+        shown(&out)
+    );
+    // The diff's result, with CR LF line endings, is checked.
+    std::fs::write(dir.join("f.rs"), "one\r\nx\u{202E}y\r\n").unwrap();
+    let out = run();
+    assert_eq!(out.status.code(), Some(1), "{}", shown(&out));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A file's name is text a reviewer reads: a policy check refuses a name it refuses, in a
+/// list, on standard input named by --stdin-filename and for a file a diff adds, and still
+/// reports the contents under the same policy; the input fails for its name even when the
+/// contents pass. A diff's file that keeps its name keeps it unjudged, as old lines are.
+#[cfg(unix)]
+#[test]
+fn a_policy_check_refuses_a_name_it_refuses() {
+    let name = "x\u{202E}txt.rs";
+    let dir = scratch(
+        "names",
+        &[(name, "a\u{200B}b\n".as_bytes()), ("ok.rs", b"clean\n")],
+    );
+    let list = format!("{name}\0ok.rs\0");
+    let out = command()
+        .current_dir(&dir)
+        .args(["--policy", "source", "--files-from", "-", "--null"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            child.stdin.take().unwrap().write_all(list.as_bytes())?;
+            child.wait_with_output()
+        })
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", shown(&out));
+    assert!(
+        text(&out).starts_with(
+            "x\\u{202E}txt.rs: source: refused: the file name holds U+202E RIGHT-TO-LEFT \
+             OVERRIDE (direction-overrides); rename the file, or give its path a line in .text-policy\n\
+             x\\u{202E}txt.rs: source: refused: 1 place\n"
+        ),
+        "{}",
+        shown(&out)
+    );
+    assert!(
+        text(&out).contains("x\\u{202E}txt.rs:1:2: error[invisibles]: U+200B ZERO WIDTH SPACE\n"),
+        "{}",
+        shown(&out)
+    );
+    assert!(
+        text(&out).ends_with("checked 2 inputs: 1 refused, 1 passed\n"),
+        "{}",
+        shown(&out)
+    );
+    let piped = pipe(
+        &[
+            "--policy",
+            "source",
+            "--stdin-filename",
+            name,
+            "--format",
+            "json",
+            "-",
+        ],
+        b"clean\n",
+    );
+    assert_eq!(piped.status.code(), Some(1), "{}", shown(&piped));
+    let doc = Json::parse(&piped.stdout);
+    assert_eq!(doc.field("outcome").text(), "refuse");
+    assert_eq!(doc.field("exit").num(), 1);
+    assert!(doc.field("name_refused").text().contains("U+202E"));
+    assert!(
+        doc.field("policy")
+            .field("policy_string")
+            .text()
+            .starts_with("tp1:")
+    );
+    // A new file in a diff is judged by its name; a changed one keeps its old name. Both
+    // report the contents.
+    std::fs::write(dir.join(name), b"clean\n").unwrap();
+    let added = format!(
+        "diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n+++ b/{name}\n\
+         @@ -0,0 +1 @@\n+clean\n"
+    );
+    let changed = format!(
+        "diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-old\n+clean\n"
+    );
+    for (diff, code) in [(added, 1), (changed, 0)] {
+        std::fs::write(dir.join("change.diff"), diff).unwrap();
+        let out = command()
+            .current_dir(&dir)
+            .args(["--policy", "source", "--changed-lines", "change.diff"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{}", shown(&out));
+        assert_eq!(
+            text(&out).contains("the file name holds"),
+            code == 1,
+            "{}",
+            shown(&out)
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A hook or scan set up for a repository's policy file, run where there is none, says how to
+/// write one; an ID typed in the repertoire section is matched to a pack before a rule.
+#[test]
+fn a_missing_policy_file_and_a_misspelt_pack_get_the_next_step() {
+    let dir = scratch("no-policy-file", &[("a.txt", b"x\n")]);
+    let out = command()
+        .current_dir(&dir)
+        .args(["--policy", ".text-policy", "a.txt"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", shown(&out));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(
+            "; write one with text-inspect --print-policy-string --policy source > .text-policy, \
+             or check with a preset, such as --policy source"
+        ),
+        "{}",
+        shown(&out)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+    for (policy, meant) in [
+        ("label:latin:", "did you mean latin-text?"),
+        (
+            "label:any:latin-lig=reject",
+            "did you mean latin-ligatures?",
+        ),
+    ] {
+        let out = pipe(&["--policy-string", policy, "-"], b"x");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(meant),
+            "{policy}: {}",
+            shown(&out)
+        );
+    }
 }

@@ -384,7 +384,10 @@ impl Wanted {
                     Some('\r' | '\n') | None => {}
                     Some(c) => push(&mut self.controls, c),
                 },
-                RuleId::OBJECT_REPLACEMENTS | RuleId::BLANK_SUBSTITUTES | RuleId::WORD_JOINERS => {
+                RuleId::OBJECT_REPLACEMENTS
+                | RuleId::BLANK_SUBSTITUTES
+                | RuleId::WORD_JOINERS
+                | RuleId::SOFT_HYPHENS => {
                     if let Some(c) = scalar {
                         push(&mut self.removed, c);
                     }
@@ -402,6 +405,12 @@ impl Wanted {
                     Some(c) => push(&mut self.separators, (c, " ")),
                     None => {}
                 },
+                // An ideographic space outside East Asian text stands for an ordinary space.
+                RuleId::IDEOGRAPHIC_SPACE => {
+                    if let Some(c) = scalar {
+                        push(&mut self.separators, (c, " "));
+                    }
+                }
                 RuleId::LINE_BREAKS => self.breaks = true,
                 RuleId::REPEATED_SPACES => self.collapse = true,
                 RuleId::WIDTH_FORMS => self.fold = true,

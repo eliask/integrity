@@ -1035,7 +1035,7 @@ class WasmRuntime {
     }
   }
 
-  /** Parse a pinned string, given as a string or as the bytes of a policy file. */
+  /** Parse a pinned string, given as a string or as its bytes as stored, without a line ending. */
   parsePolicy(pinned) {
     const given = asInput(pinned, "the policy string");
     const bytes = typeof given === "string" ? utf8Encoder.encode(given) : given;
@@ -2016,10 +2016,12 @@ export async function loadTextPolicy(wasmSource, options = {}) {
     Options: BoundOptions,
     Policy: {
       /**
-       * Parse a pinned `tp1:` string, as `policyString()` gives it, from a string or from the
-       * bytes of a policy file as a Uint8Array. Every other spelling is refused, including a
-       * short form such as `prose:any`, with a TextPolicyError whose `kind` says what is wrong
-       * and `span` which bytes show it; make a new policy with `build`.
+       * Parse a pinned `tp1:` string, as `policyString()` gives it, from a string or from its
+       * bytes as stored, as a Uint8Array. The string has no line ending: a file that
+       * `text-inspect --print-policy-string` writes ends in one LF, so remove it first. Every
+       * other spelling is refused, including a short form such as `prose:any`, with a
+       * TextPolicyError whose `kind` says what is wrong and `span` which bytes show it; make a
+       * new policy with `build`.
        */
       parse(pinned) {
         return rt.parsePolicy(pinned);
