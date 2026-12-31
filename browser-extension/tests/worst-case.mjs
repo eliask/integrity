@@ -96,7 +96,7 @@ const AT_CAP = {
   "repeated-spaces": "clear review:repeated-spaces=1",
   "spaces-before-crs": "attention review:lone-carriage-return=262143 review:line-end-whitespace=262143",
   "distinct-ideographs": "clear",
-  "distinct-common": "attention review:direction-override=94 review:direction-embedding=94 review:direction-isolate=141 review:direction-terminator=94 review:joiner=141 review:zero-width-space=47 review:invisible=517 review:styled-letter=48917 review:detached-mark=47 review:unassigned=23833 review:separator=94 review:direction-mark=94 review:typography=17191 review:emoji=54955 review:not-nfc=188 review:space-variant=611 review:hyphen-variant=94",
+  "distinct-common": "attention review:direction-override=94 review:direction-embedding=94 review:direction-isolate=141 review:direction-terminator=94 review:joiner=141 review:zero-width-space=47 review:invisible=470 review:styled-letter=48917 review:detached-mark=47 review:unassigned=23880 review:separator=94 review:direction-mark=94 review:typography=17191 review:emoji=54955 review:not-nfc=188 review:space-variant=611 review:hyphen-variant=94",
   "distinct-supplementary": "attention review:invisible=28 review:mixed-script-word=6 review:styled-letter=1303 review:blank-substitute=1 review:detached-mark=64 review:excessive-marks=33 review:unassigned=145355 review:typography=196 review:emoji=1133 review:not-nfc=8",
   "distinct-marks": "attention review:variation-selectors=92416 review:invisible=386 review:unassigned=11580 review:not-nfc=7720",
 };

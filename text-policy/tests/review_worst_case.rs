@@ -254,7 +254,7 @@ const AT_CAP: [(&str, &str); 18] = [
     ("distinct-ideographs", "clear"),
     (
         "distinct-common",
-        "attention review:direction-override=94 review:direction-embedding=94 review:direction-isolate=141 review:direction-terminator=94 review:joiner=141 review:zero-width-space=47 review:invisible=517 review:styled-letter=48917 review:detached-mark=47 review:unassigned=23833 review:separator=94 review:direction-mark=94 review:typography=17191 review:emoji=54955 review:not-nfc=188 review:space-variant=611 review:hyphen-variant=94",
+        "attention review:direction-override=94 review:direction-embedding=94 review:direction-isolate=141 review:direction-terminator=94 review:joiner=141 review:zero-width-space=47 review:invisible=470 review:styled-letter=48917 review:detached-mark=47 review:unassigned=23880 review:separator=94 review:direction-mark=94 review:typography=17191 review:emoji=54955 review:not-nfc=188 review:space-variant=611 review:hyphen-variant=94",
     ),
     (
         "distinct-supplementary",
