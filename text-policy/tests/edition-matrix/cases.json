@@ -123,7 +123,7 @@
       "fixture": "pass"
     },
     "prose-any flag-fi99": {
-      "real": "refuse at candidate; tag-payloads@1 4..20; invisibles@1 4..20; invisibles@1 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
+      "real": "refuse at candidate; tag-payloads@1 4..20; invisibles@1 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
       "fixture": "pass"
     },
     "prose-any mvs-end": {
@@ -151,7 +151,7 @@
       "fixture": "refuse at candidate; repertoire 0..2 GREEK SMALL LETTER ALPHA"
     },
     "prose-latin flag-fi99": {
-      "real": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG; tag-payloads@1 4..20; invisibles@1 4..20; invisibles@1 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
+      "real": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG; tag-payloads@1 4..20; invisibles@1 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
       "fixture": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG"
     },
     "prose-latin mvs-end": {
@@ -183,7 +183,7 @@
       "fixture": "refuse at candidate; mixed-script-words@1 0..5"
     },
     "label-any flag-fi99": {
-      "real": "refuse at candidate; tag-payloads@1 4..20; invisibles@1 4..20; invisibles@1 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
+      "real": "refuse at candidate; tag-payloads@1 4..20; invisibles@1 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
       "fixture": "pass"
     },
     "label-any mvs-end": {
@@ -215,7 +215,7 @@
       "fixture": "refuse at candidate; mixed-script-words@1 0..5; repertoire 2..5 LATIN SMALL LETTER FIXTURE E"
     },
     "label-greek flag-fi99": {
-      "real": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG; tag-payloads@1 4..20; invisibles@1 4..20; invisibles@1 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
+      "real": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG; tag-payloads@1 4..20; invisibles@1 20..24 CANCEL TAG [Cf,Default_Ignorable_Code_Point,Cancel_Tag]",
       "fixture": "refuse at candidate; repertoire 0..4 WAVING BLACK FLAG"
     },
     "label-greek mvs-end": {
@@ -305,8 +305,8 @@
       "U+A7DE Cn - -> Ll Latn"
     ],
     "flag-fi99": [
-      "exempt/invisibles@1/emoji-sequence 0->5",
-      "rule/invisibles@1 2->0",
+      "exempt/invisibles@1/emoji-sequence 0->1",
+      "rule/invisibles@1 1->0",
       "rule/tag-payloads@1 1->0"
     ],
     "mvs-end": [
