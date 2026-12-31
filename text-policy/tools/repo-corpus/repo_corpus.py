@@ -706,21 +706,38 @@ def findings(args):
 KINDS = ("a", "b", "c")
 
 
-def path_matches(pattern, path):
-    """Whether a path-line pattern of .text-policy matches the whole path, as text-inspect
-    reads it: a `**` level matches any number of levels, `*` any run and `?` one character
-    within a level."""
-    from fnmatch import fnmatchcase
+class PathLines:
+    """Which of a list of path-line patterns first matches a path, as text-inspect judges it:
+    the patterns become skip lines of a policy file and text-inspect names the line that left
+    each path out. The tool matches no path itself, since git and text-inspect match bytes."""
 
-    def levels(pat, parts):
-        if not pat:
-            return not parts
-        if pat[0] == "**":
-            return any(levels(pat[1:], parts[skip:]) for skip in range(len(parts) + 1))
-        # fnmatch reads [ as a class; patterns never hold one, as text-inspect refuses it.
-        return bool(parts) and fnmatchcase(parts[0], pat[0]) and levels(pat[1:], parts[1:])
+    def __init__(self, binary):
+        self.binary = binary
+        self.found = {}
 
-    return levels(pattern.split("/"), path.split("/"))
+    def first(self, patterns, paths):
+        """{path: index in patterns of the first that matches it, or None}, for paths as str or
+        as the bytes git gives."""
+        patterns = tuple(patterns)
+        raw = lambda path: path if isinstance(path, bytes) else path.encode("utf-8", "surrogateescape")
+        todo = sorted({path for path in paths if (patterns, path) not in self.found}, key=raw)
+        if todo:
+            pin = text_inspect(self.binary, ["--print-policy-string", "--policy", "source"])[1]
+            TARGET.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
+                policy, listing = Path(tmp, "patterns.text-policy"), Path(tmp, "paths")
+                policy.write_bytes(pin + b"".join(p.encode() + b" skip\n" for p in patterns))
+                listing.write_bytes(b"\0".join(raw(path) for path in todo))
+                _, out, err = text_inspect(self.binary, ["--policy", str(policy), "--files-from", str(listing),
+                                                         "--null", "--format", "jsonl"], cwd=tmp)
+            docs = [json.loads(line) for line in out.splitlines()]
+            if len(docs) != len(todo):
+                raise SystemExit(f"text-inspect judged {len(docs)} of {len(todo)} paths: {err.decode()[:300]}")
+            for path, doc in zip(todo, docs):
+                line = re.match(r"left out by .* line (\d+) \(", doc.get("skipped", ""))
+                # Line 1 is the policy line; the patterns follow it in order.
+                self.found[(patterns, path)] = int(line.group(1)) - 2 if line else None
+        return {path: self.found[(patterns, path)] for path in paths}
 
 
 def load_classes(path):
@@ -732,15 +749,23 @@ def load_classes(path):
     return classes
 
 
-def class_of(classes, member, path, rule, scalar):
-    """The first class whose repositories, paths, rules and characters all match the place."""
+def class_of(classes, member, path, rule, scalar, lines):
+    """The first class whose repositories, paths, rules and characters all match the place;
+    `lines`, a PathLines, matches the paths."""
     for cls in classes:
         if (("members" not in cls or member in cls["members"]) and
                 ("rules" not in cls or rule in cls["rules"]) and
                 ("chars" not in cls or scalar in cls["chars"]) and
-                ("paths" not in cls or any(path_matches(p, path) for p in cls["paths"]))):
+                ("paths" not in cls or lines.first(cls["paths"], [path])[path] is not None)):
             return cls
     return None
+
+
+def prime(classes, lines, paths):
+    """Match every path against each class's patterns in one text-inspect run per class."""
+    for cls in classes:
+        if "paths" in cls:
+            lines.first(cls["paths"], paths)
 
 
 def refused_places(report):
@@ -767,25 +792,28 @@ def replay_places(prefix):
             yield record["commit"], [p for report in record.get("reports", []) for p in refused_places(report)]
 
 
-def first_kind(classes, member, places):
+def first_kind(classes, member, places, lines):
     """The kind a refused commit counts under: that of its first place of kind a, else b, else c."""
-    kinds = sorted((class_of(classes, member, *place) or {"kind": "?"})["kind"] for place in places)
+    prime(classes, lines, [place[0] for place in places])
+    kinds = sorted((class_of(classes, member, *place, lines) or {"kind": "?"})["kind"] for place in places)
     return kinds[0] if kinds else "?"
 
 
-def classify(sources, results, classes):
+def classify(sources, results, classes, lines):
     """{class id: {corpus: refused commits}} over every replay, and the places no class takes."""
     from collections import Counter, defaultdict
     counts, unassigned = defaultdict(Counter), Counter()
     members = [("flagship", m) for m in sources["flagship"]] + \
         [("unicode", m) for m in sources["candidate"] if "step" in m]
     rank = {kind: at for at, kind in enumerate(KINDS)}
-    for corpus, member in members:
-        name = clone_name(member["url"])
-        for commit, places in replay_places(results / name):
+    replays = [(corpus, clone_name(member["url"])) for corpus, member in members]
+    replays = [(corpus, name, list(replay_places(results / name))) for corpus, name in replays]
+    prime(classes, lines, [path for *_, commits in replays for _, places in commits for path, _, _ in places])
+    for corpus, name, commits in replays:
+        for commit, places in commits:
             found = []
             for path, rule, scalar in places:
-                cls = class_of(classes, name, path, rule, scalar)
+                cls = class_of(classes, name, path, rule, scalar, lines)
                 if cls is None:
                     top = "/".join(path.split("/")[:2])
                     unassigned[(name, top, rule, scalar)] += 1
@@ -798,8 +826,8 @@ def classify(sources, results, classes):
     return counts, unassigned
 
 
-def classes_table(sources, results, classes):
-    counts, unassigned = classify(sources, results, classes)
+def classes_table(sources, results, classes, lines):
+    counts, unassigned = classify(sources, results, classes, lines)
     if unassigned:
         for (name, top, rule, scalar), n in sorted(unassigned.items())[:60]:
             print(f"unassigned: {name} {top} {rule} {scalar} ({n})")
@@ -900,7 +928,9 @@ def tables(args):
     # Each extracted value is checked as the translated message it is, under prose; inventories
     # and keyboard definitions are not text a person wrote.
     classes_list = load_classes(args.classes)
+    path_lines = PathLines(build(sources))
     merged = defaultdict(lambda: [0, set()])
+    refused = []
     for member in sources["candidate"]:
         name = clone_name(member["url"])
         path = args.root / "values" / f"{name}.json"
@@ -910,14 +940,17 @@ def tables(args):
             if group["policy"] != "prose" or group["decision"] != "refused" or \
                     group["kind"] in ("character inventory", "keyboard definition"):
                 continue
-            rule = group["rule"].split("@")[0]
-            cls = class_of(classes_list, name, group["examples"][0]["path"], rule, group["scalar"])
-            if cls is None:
-                raise SystemExit(f"classes.toml: no class for {name} {group['examples'][0]['path']} "
-                                 f"{rule} {group['scalar']}")
-            key = (cls["what"], cls["kind"], rule, group["kind"])
-            merged[key][0] += group["distinct_values"]
-            merged[key][1].add(member["url"].removeprefix("https://github.com/").removesuffix(".git"))
+            refused.append((member, name, group))
+    prime(classes_list, path_lines, [group["examples"][0]["path"] for _, _, group in refused])
+    for member, name, group in refused:
+        rule = group["rule"].split("@")[0]
+        cls = class_of(classes_list, name, group["examples"][0]["path"], rule, group["scalar"], path_lines)
+        if cls is None:
+            raise SystemExit(f"classes.toml: no class for {name} {group['examples'][0]['path']} "
+                             f"{rule} {group['scalar']}")
+        key = (cls["what"], cls["kind"], rule, group["kind"])
+        merged[key][0] += group["distinct_values"]
+        merged[key][1].add(member["url"].removeprefix("https://github.com/").removesuffix(".git"))
     rows = ["| Class | Kind | Rule | Kind of value | Distinct values | Repositories |",
             "| --- | --- | --- | --- | ---: | ---: |"]
     for (what, kind, rule, value_kind), (distinct, repos) in \
@@ -925,7 +958,7 @@ def tables(args):
         if distinct >= args.min_values:
             rows.append(f"| {what} | {kind} | `{rule}` | {value_kind} | {distinct:,} | {len(repos)} |")
     values_table = "\n".join(rows)
-    classes, totals = classes_table(sources, results, classes_list)
+    classes, totals = classes_table(sources, results, classes_list, path_lines)
     refused = {"flagship": 0, "unicode": 0}
     for corpus, member in [("flagship", m) for m in sources["flagship"]] + \
             [("unicode", m) for m in sources["candidate"] if "step" in m]:
@@ -959,18 +992,19 @@ def accommodate(args):
              if line.strip() and not line.startswith("#") and len(line.split(None, 1)) == 2]
     work = args.root / "work" / f"{name}-accommodate"
     blobs = Blobs(clone)
+    path_lines = PathLines(binary)
+    patterns = [pattern for pattern, _ in lines]
     before, after, matched = Counter(), Counter(), {}
     for commit, places in replay_places(prefix):
-        before[first_kind(classes, name, places)] += 1
+        before[first_kind(classes, name, places, path_lines)] += 1
         parents = git(clone, "rev-list", "--parents", "-n", "1", commit).decode().split()[1:]
         parent = parents[0] if parents else EMPTY_TREE
         entries = changed_entries(clone, parent, commit)
+        # The path line text-inspect judges each changed file by, which the witness names.
+        judged = path_lines.first(patterns, [path for _, _, path in entries])
         for _, sha, path in entries:
-            shown = path.decode("utf-8", "backslashreplace")
-            for pattern, _ in lines:
-                if path_matches(pattern, shown):
-                    matched.setdefault(pattern, (commit, sha, shown))
-                    break
+            if judged[path] is not None:
+                matched.setdefault(patterns[judged[path]], (commit, sha, path.decode("utf-8", "backslashreplace")))
         if work.exists():
             shutil.rmtree(work)
         work.mkdir(parents=True)
@@ -982,7 +1016,7 @@ def accommodate(args):
                                                "--format", "jsonl"], cwd=work)
         if status == 1:
             still = [place for doc in map(json.loads, out.splitlines()) for place in refused_places(doc)]
-            kind = first_kind(classes, name, still)
+            kind = first_kind(classes, name, still, path_lines)
             after[kind] += 1
             if kind != "a":
                 print(f"still refused, {kind}: {commit} {sorted({p[0] for p in still})[:3]}")
