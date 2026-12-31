@@ -337,11 +337,10 @@ fn the_base_commits_policy_is_named_and_read_from_the_base_for_the_action_too() 
         assert_eq!(out.status.code(), Some(1), "{log}");
         assert!(!log.contains("base.text-policy"), "{log}");
         assert!(
-            log.contains(
-                "check the whole file: text-inspect --policy .text-policy (base commit) old.txt"
-            ),
+            log.contains("check the whole file: text-inspect --policy .text-policy old.txt"),
             "{log}"
         );
+        assert_commands_run(&dir, &log);
         let summary = std::fs::read_to_string(dir.join("runner/summary.md")).unwrap();
         assert!(
             summary.contains("checked 4 inputs under `.text-policy (base commit)`"),
@@ -375,6 +374,97 @@ fn the_base_commits_policy_is_named_and_read_from_the_base_for_the_action_too() 
         log.contains("::error file=ci.policy::The policy file ci.policy is not in the base commit"),
         "{log}"
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The commands a check's output prints: from each `text-inspect ` or `git show `, to where the
+/// sentence around it goes on.
+fn printed_commands(log: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for start in ["text-inspect ", "git show "] {
+        for (at, _) in log.match_indices(start) {
+            let rest = &log[at..];
+            let end = ["; ", ", and give", " prints", ")", "`", "\n", "%0A"]
+                .iter()
+                .filter_map(|stop| rest.find(stop))
+                .min()
+                .unwrap_or(rest.len());
+            found.push(rest[..end].to_owned());
+        }
+    }
+    found
+}
+
+/// Every command `log` prints parses as shell and names no file of the runner, so it runs as
+/// typed in a clone; the `git show` lines and the whole-file checks are run there.
+fn assert_commands_run(dir: &Path, log: &str) {
+    let commands = printed_commands(log);
+    assert!(!commands.is_empty(), "{log}");
+    let runner = dir.join("runner");
+    for command in &commands {
+        assert!(
+            !command.contains(runner.to_str().unwrap()) && !command.contains("(base commit)"),
+            "{command}\n{log}"
+        );
+        let parsed = Command::new("bash")
+            .args(["-n", "-c", command])
+            .output()
+            .unwrap();
+        assert!(parsed.status.success(), "{command}: {parsed:?}");
+    }
+    // The `git show` lines first, as a reader runs them before the commands they write for.
+    let fetches = commands
+        .iter()
+        .filter(|command| command.starts_with("git show "));
+    let checks = commands
+        .iter()
+        .filter(|command| command.ends_with(" old.txt"));
+    for command in fetches.chain(checks) {
+        let out = Command::new("bash")
+            .current_dir(dir)
+            .args(["--noprofile", "--norc", "-c", command])
+            .env("PATH", path_with_text_inspect())
+            .output()
+            .unwrap();
+        assert!(
+            matches!(out.status.code(), Some(0 | 1)),
+            "{command}: {out:?}"
+        );
+    }
+}
+
+/// A pull request that deletes `.text-policy` is judged by the base commit's copy, and the
+/// commands the check prints run in a clone after the one that writes that copy.
+#[test]
+fn printed_commands_run_in_a_clone_when_only_the_base_has_the_policy() {
+    if !tool_present("git") || !tool_present("bash") {
+        return;
+    }
+    let (dir, base) = repository_with_a_policy("base-only");
+    git(&dir, &["rm", "-q", ".text-policy"]);
+    std::fs::write(dir.join("old.txt"), "x\u{202E}y\nclean\n").unwrap();
+    std::fs::write(dir.join("new.rs"), "a\u{202E}b\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "pr"]);
+    for step in check_steps() {
+        let out = bash(&dir, &step, &[("BASE", base.as_str()), ("POLICY", "")]);
+        let log = String::from_utf8(out.stdout.clone()).unwrap();
+        assert_eq!(out.status.code(), Some(1), "{log}");
+        assert!(
+            log.contains(&format!(
+                "first write the base commit's policy: git show {base}:.text-policy > \
+                 base.text-policy"
+            )),
+            "{log}"
+        );
+        assert!(
+            log.contains("check the whole file: text-inspect --policy base.text-policy old.txt"),
+            "{log}"
+        );
+        assert!(log.contains("under `.text-policy (base commit)`"), "{log}");
+        assert_commands_run(&dir, &log);
+        let _ = std::fs::remove_file(dir.join("base.text-policy"));
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

@@ -66,9 +66,18 @@ runs:
         status=0
         text-inspect --policy "$policy" --changed-lines "$RUNNER_TEMP/change.diff" \
           --format github > "$RUNNER_TEMP/text-inspect.log" || status=$?
-        # The base commit's copy is named as such, not by its place on the runner.
+        # The commands the check prints run in a clone, so they name the policy file a clone
+        # has, and prose names the base commit's copy as such, never its place on the runner.
         log=$(cat "$RUNNER_TEMP/text-inspect.log")
-        log=${log//"$RUNNER_TEMP/base.text-policy"/$file (base commit)}
+        if [ "$policy" = "$RUNNER_TEMP/base.text-policy" ]; then
+          name=$file
+          if [ ! -e "$file" ]; then
+            name=base.text-policy
+            log="::notice file=$file::To run the commands below, first write the base commit's policy: git show $BASE:$file > $name"$'\n'$log
+          fi
+          log=${log//"--policy $policy"/--policy $name}
+          log=${log//"$policy"/$file (base commit)}
+        fi
         printf '%s\n' "$log"
         {
           echo '### text-inspect'

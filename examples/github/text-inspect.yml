@@ -57,9 +57,18 @@ jobs:
           status=0
           text-inspect --policy "$policy" --changed-lines "$RUNNER_TEMP/change.diff" \
             --format github > "$RUNNER_TEMP/text-inspect.log" || status=$?
-          # The base commit's copy is named as such, not by its place on the runner.
+          # The commands the check prints run in a clone, so they name the policy file a clone
+          # has, and prose names the base commit's copy as such, never its place on the runner.
           log=$(cat "$RUNNER_TEMP/text-inspect.log")
-          log=${log//"$RUNNER_TEMP/base.text-policy"/.text-policy (base commit)}
+          if [ "$policy" = "$RUNNER_TEMP/base.text-policy" ]; then
+            name=.text-policy
+            if [ ! -e .text-policy ]; then
+              name=base.text-policy
+              log="::notice file=.text-policy::To run the commands below, first write the base commit's policy: git show $BASE:.text-policy > $name"$'\n'$log
+            fi
+            log=${log//"--policy $policy"/--policy $name}
+            log=${log//"$policy"/.text-policy (base commit)}
+          fi
           printf '%s\n' "$log"
           # The lines that are not workflow commands are the summary, in Markdown: the policy,
           # the counts and each file that did not pass, escaped, with no text from the files.
