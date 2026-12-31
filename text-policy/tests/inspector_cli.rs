@@ -8449,6 +8449,14 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
         .encode_utf16()
         .flat_map(u16::to_be_bytes)
         .collect();
+    // A TrueType font's first bytes read as UTF-16BE, and so do ASCII letters beside NUL bytes
+    // with one unit of two NUL bytes; each decodes to U+0000, which no text holds.
+    let mut font: Vec<u8> = vec![0, 1, 0, 0, 0, 0x0D, 0, 0x80, 0, 3, 0, b'P'];
+    font.extend(b"GDEF".iter().flat_map(|&b| [0, b]));
+    let nul16: Vec<u8> = "header\0body\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
     let dir = scratch(
         "skip-binary-8000",
         &[
@@ -8457,6 +8465,8 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
             ("big_nul.bin", &big_nul),
             ("utf16le.txt", utf16le),
             ("utf16be.c", &utf16be),
+            ("font.ttf", &font),
+            ("nul16.bin", &nul16),
         ],
     );
     std::fs::create_dir(dir.join("sub")).unwrap();
@@ -8544,6 +8554,22 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
         .output()
         .unwrap();
     assert_eq!(piped.status.code(), Some(1), "{}", text(&piped));
+    // Binary data whose first bytes look like UTF-16 is skipped, with no UTF-16 hint.
+    for (name, at) in [("font.ttf", 0), ("nul16.bin", 1)] {
+        let out = run(&[
+            "--skip-binary",
+            "--policy",
+            "source",
+            "--format",
+            "json",
+            name,
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+        assert_eq!(
+            Json::parse(&out.stdout).field("skipped").text(),
+            format!("not text (a NUL byte at byte {at})")
+        );
+    }
 
     // Non-regular entry (directory) stays skipped.
     let rdir = run(&[

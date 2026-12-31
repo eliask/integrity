@@ -349,10 +349,10 @@ A list entry is a literal path, so an entry - is a file of that name.
 --stdin-filename NAME names standard input in reports. --skip-binary leaves unchecked, and
 names as not checked, each input with a NUL byte in its first 8,000 bytes (git's definition of
 binary), read without reading the rest, unless it reads as UTF-16 (a byte-order mark, or NUL
-bytes beside ASCII characters), which is checked in that encoding, and each that is not a
-regular file, such as a directory or a named pipe (outcome skipped, exit 0). With a policy,
-each input's name, as given, is checked too, and a name the policy refuses refuses the input,
-whose contents are reported as well. A file without a NUL byte there that is
+bytes beside ASCII characters, with no NUL character), which is checked in that encoding, and
+each that is not a regular file, such as a directory or a named pipe (outcome skipped, exit 0).
+With a policy, each input's name, as given, is checked too, and a name the policy refuses
+refuses the input, whose contents are reported as well. A file without a NUL byte there that is
 not valid UTF-8 is checked as text and refused with its encoding hint. Put --
 before a FILE that starts with -, but a FILE argument - is standard input even after --: name
 a file called - as ./-. --changed-lines DIFF checks the files a diff changes and

@@ -1790,7 +1790,10 @@ pub(super) fn bom_conflict(input: &[u8], encoding: super::InputEncoding) -> Opti
 /// The UTF-16 encoding of text whose first bytes `probe` holds a NUL byte, so that the probe
 /// for binary input reads it as text in that encoding rather than skipping it: a UTF-16
 /// byte-order mark, or NUL bytes beside ASCII characters, as UTF-16 stores them. The probe may
-/// end inside a character, so a trailing odd byte or lone high surrogate is set aside.
+/// end inside a character, so a trailing odd byte or lone high surrogate is set aside. Text
+/// holds no NUL character in UTF-16 as it holds no NUL byte in UTF-8, so a probe that decodes
+/// to one is binary: a font, an icon or a compiled program whose first bytes look like UTF-16
+/// has two NUL bytes in one unit, where UTF-16 text never does.
 pub(super) fn utf16_text(probe: &[u8]) -> Option<super::InputEncoding> {
     use super::InputEncoding::{Utf16Be, Utf16Le};
     let even = probe.get(..probe.len() & !1).unwrap_or_default();
@@ -1812,7 +1815,7 @@ pub(super) fn utf16_text(probe: &[u8]) -> Option<super::InputEncoding> {
             [a, b] => u16::from_be_bytes([a, b]),
             _ => 0,
         });
-        char::decode_utf16(units).all(|c| c.is_ok())
+        char::decode_utf16(units).all(|c| c.is_ok_and(|c| c != '\0'))
     };
     match even {
         [0xFF, 0xFE, ..] => decodes(true).then_some(Utf16Le),
@@ -1829,7 +1832,8 @@ pub(super) fn utf16_text(probe: &[u8]) -> Option<super::InputEncoding> {
 }
 
 /// The UTF-16 encoding `input` reads as when it has no byte-order mark: an even length that
-/// decodes in that byte order, with at least two units of an ASCII character beside a NUL byte,
+/// decodes in that byte order with no NUL character, which text never holds and binary data such
+/// as a font or an icon does, with at least two units of an ASCII character beside a NUL byte,
 /// more than in the other order and at least a quarter of all units, as UTF-16 text in any
 /// writing system keeps its spaces, digits and line breaks.
 fn utf16_without_signature(input: &[u8]) -> Option<(&'static str, &'static str)> {
@@ -1854,7 +1858,7 @@ fn utf16_without_signature(input: &[u8]) -> Option<(&'static str, &'static str)>
             [a, b] => u16::from_be_bytes([a, b]),
             _ => 0,
         });
-        char::decode_utf16(units).all(|c| c.is_ok())
+        char::decode_utf16(units).all(|c| c.is_ok_and(|c| c != '\0'))
     };
     let (le, be) = (count(true), count(false));
     if le >= 2 && le > be && le * 4 >= units && decodes(true) {
