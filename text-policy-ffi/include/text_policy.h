@@ -1031,7 +1031,7 @@ typedef uint32_t tp_inspection_outcome_t;
  *
  * Scalar properties and scripts are always counted. The matches of a rule are
  * counted when `every_rule` is nonzero, or when the `rules_len` bytes at
- * `rules` list its ID, comma-separated as in `controls,bidi-controls`;
+ * `rules` list its ID, comma-separated as in `controls,direction-overrides`;
  * `invisibles` also counts its exemptions. `packs` nonzero counts each pack's
  * repertoire matches. A rule ID this build does not know gives
  * `TP_STATUS_UNSUPPORTED`, and `every_rule` with a list

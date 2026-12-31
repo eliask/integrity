@@ -353,7 +353,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
       sessionId: "embed-b",
       baseFieldId: "prose",
       initialText: "\\u202Etxt.exe",
-      initialRuleOverrides: { "bidi-controls": "permit" },
+      initialRuleOverrides: { "direction-isolates": "permit" },
     });
     const textB = createMarkedTextView(document.getElementById("mount-b-text"), {
       showControls: false,
@@ -862,7 +862,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     await setViewport(1280, 800);
     await cdp.waitFor("() => window.__EMBED_READY__ === true", "Multi-instance embed page ready");
     await cdp.waitFor(
-      "() => document.querySelector('#mount-a-decision')?.textContent?.includes('Accepted with 1 repair') && document.querySelector('#mount-b-decision')?.textContent?.includes('(refused by Invisible characters)')",
+      "() => document.querySelector('#mount-a-decision')?.textContent?.includes('Accepted with 1 repair') && document.querySelector('#mount-b-decision')?.textContent?.includes('(refused by Direction overrides)')",
       "Both embedded instances settled independently",
     );
 
@@ -882,10 +882,10 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     assert.notEqual(embedCheck.partBtnBg, "rgb(255, 0, 255)", "Host button CSS must not leak into part");
     assert.deepEqual(embedCheck.idsInParts, [], "No document-global IDs inside mounted parts");
     assert.match(embedCheck.decA, /Accepted with 1 repair/);
-    // Instance B permits Direction controls, so Invisible characters alone refuses the override.
+    // Instance B permits Direction isolates, which leaves the override to Direction overrides.
     assert.match(
       embedCheck.decB,
-      /A direction override changes how the following text reads \(refused by Invisible characters\)\./,
+      /A direction override changes how the following text reads \(refused by Direction overrides\)\./,
     );
 
     // Mutate Instance A independently -> Instance B must stay completely unchanged!
@@ -900,7 +900,7 @@ test("Increment C full Chromium suite: decomposed accent, arXiv U+0003 paste, CR
     );
     const decBAfter = await cdp.evaluate("document.querySelector('#mount-b-decision').textContent");
     assert.match(decBAfter, /Refused/);
-    assert.match(decBAfter, /Invisible characters/);
+    assert.match(decBAfter, /Direction overrides/);
     await capture("increment-c-embed-1280x800");
     await setViewport(390, 844);
     await capture("increment-c-embed-390x844");

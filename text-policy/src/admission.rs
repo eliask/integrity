@@ -358,7 +358,7 @@ impl Reason {
     /// };
     /// let reasons = refused.violations().iter().map(|v| v.reason().describe(edition));
     /// let words = format!("{:?}", reasons.collect::<Vec<_>>());
-    /// assert!(words.starts_with("[\"bidi-controls matched RIGHT-TO-LEFT OVERRIDE"));
+    /// assert!(words.starts_with("[\"direction-overrides matched RIGHT-TO-LEFT OVERRIDE"));
     /// ```
     pub const fn describe(&self, edition: Edition) -> impl fmt::Display + fmt::Debug + '_ {
         DescribedReason {
@@ -1249,23 +1249,23 @@ mod tests {
         // core-1 row 1: the control and the bidi control both refuse.
         let both = policy(&[
             (RuleId::CONTROLS, Action::Reject),
-            (RuleId::BIDI_CONTROLS, Action::Reject),
+            (RuleId::DIRECTION_OVERRIDES, Action::Reject),
         ]);
         let refused = refuse(&both, "\x03a\u{202E}", &OPTIONS);
         assert_eq!(refused.at(), CheckPoint::Candidate);
         assert_eq!(
             witnesses(&refused),
-            ["controls@1 E[0,1)", "bidi-controls@1 E[2,5)"]
+            ["controls@1 E[0,1)", "direction-overrides@1 E[2,5)"]
         );
         assert_eq!(refused.total(), 2);
         assert!(!refused.is_truncated());
         assert_eq!(refused.count(Subject::Rule(RuleId::CONTROLS)), 1);
-        assert_eq!(refused.count(Subject::Rule(RuleId::BIDI_CONTROLS)), 1);
+        assert_eq!(refused.count(Subject::Rule(RuleId::DIRECTION_OVERRIDES)), 1);
         assert_eq!(refused.counts().count(), 2);
 
         // core-1 row 16: the repair stage fails first, so the bidi control is not reported.
         let repair = policy(&[
-            (RuleId::BIDI_CONTROLS, Action::Reject),
+            (RuleId::DIRECTION_OVERRIDES, Action::Reject),
             (RuleId::PASTE_DEBRIS, Action::Repair),
         ]);
         let refused = refuse(&repair, "\u{202E}a\u{200B}\u{0301}", &OPTIONS);

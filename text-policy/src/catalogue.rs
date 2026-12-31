@@ -3,7 +3,7 @@
 //!
 //! This is integration tier: the English text can change in any release, so never store it or
 //! compare it. Store and compare the IDs, which are stable, and key your own translations by
-//! them: a rule's ID, such as `bidi-controls@1`, and for every other reason
+//! them: a rule's ID, such as `direction-overrides@1`, and for every other reason
 //! `kind:member` as the admission record spells it, such as `limit:max` or
 //! `repertoire:unsupported_spelling` ([`reason_id`]). The record's numbers and characters fill in
 //! the rest. Every entry comes from `text-policy/catalogue.toml`, which also writes the policy
@@ -522,10 +522,10 @@ mod tests {
     #[test]
     fn explain_finds_rules_reasons_and_review_reasons() {
         assert_eq!(
-            explain("bidi-controls@1").unwrap().next_step,
-            rule(RuleId::BIDI_CONTROLS).next_step
+            explain("direction-overrides@1").unwrap().next_step,
+            rule(RuleId::DIRECTION_OVERRIDES).next_step
         );
-        assert_eq!(explain("bidi-controls"), None);
+        assert_eq!(explain("direction-overrides"), None);
         assert_eq!(explain("limit:max").unwrap().id, "limit:max");
         assert_eq!(
             explain("review:tag-payload").unwrap().id,
@@ -587,7 +587,7 @@ mod tests {
     fn reason_id_matches_catalogue_reason() {
         let cases = [
             Reason::Rule {
-                id: RuleId::BIDI_CONTROLS,
+                id: RuleId::DIRECTION_OVERRIDES,
                 kind: MatchKind::TagPayload,
             },
             Reason::OutsideRepertoire {

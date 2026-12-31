@@ -111,9 +111,10 @@ def digest_vector(domain, value):
 # The catalogue, as policy-string-1.md and policies.md describe it: every exact rule ID (@1) with
 # whether it has a repair, every exact pack ID (@1) and the three presets.
 REPAIRABLE = {
-    "apostrophe-variants@1": True, "bidi-controls@1": False, "blank-substitutes@1": False, "blank@1": False,
+    "apostrophe-variants@1": True, "blank-substitutes@1": False, "blank@1": False,
     "controls-except-lf@1": True, "controls-except-tab-lf@1": False, "controls@1": False, "cr@1": True,
-    "detached-marks@1": False, "direction-marks@1": True, "emoji@1": False,
+    "detached-marks@1": False, "direction-embeddings@1": False, "direction-isolates@1": False,
+    "direction-marks@1": True, "direction-overrides@1": False, "emoji@1": False,
     "excessive-marks@1": False, "hyphen-variants@1": True, "ideographic-space@1": True, "invisibles@1": False,
     "latin-ligatures@1": True, "line-breaks@1": False, "line-end-whitespace@1": True, "mixed-script-words@1": False,
     "non-nfc@1": True, "nonstandard-separators@1": False, "object-replacements@1": False,
@@ -180,7 +181,8 @@ def split_repertoire(items):
     return ascii_sorted(set(packs)) + canonicalize_spans(spans)
 UNITS = ["bytes", "scalars", "utf16", "graphemes"]
 COMMON_REJECTS = [
-    "tag-payloads@1", "bidi-controls@1", "invisibles@1",
+    "tag-payloads@1", "direction-overrides@1", "direction-isolates@1", "direction-embeddings@1",
+    "invisibles@1",
     "nonstandard-separators@1", "private-use@1", "unassigned@1", "excessive-marks@1",
     "detached-marks@1", "object-replacements@1", "replacement-characters@1",
 ]
@@ -214,7 +216,8 @@ PRESETS = {
     # nothing.
     "source": dict.fromkeys(
         [
-            "bidi-controls@1", "blank-substitutes@1", "direction-marks@1", "ideographic-space@1",
+            "blank-substitutes@1", "direction-embeddings@1", "direction-isolates@1",
+            "direction-marks@1", "direction-overrides@1", "ideographic-space@1",
             "invisibles@1", "nonstandard-separators@1", "object-replacements@1", "soft-hyphens@1",
             "source-controls@1", "tag-payloads@1", "unassigned@1", "word-joiners@1",
         ],
@@ -352,7 +355,7 @@ def valid_examples():
     yield "one-pack-no-rules", policy(["east-asian-text@1"])
     yield "no-rules", policy()
     yield "every-unit", policy(
-        "any", {"bidi-controls@1": "reject"},
+        "any", {"blank@1": "reject"},
         {
             "bytes": {"max": 96}, "scalars": {"min": 1}, "utf16": {"min": 2, "max": 50},
             "graphemes": {"min": 1, "max": 40},
@@ -366,7 +369,7 @@ def valid_examples():
     )
     yield "bom-strip", policy("any", label, bom="strip")
     yield "bom-strip-sorted", policy(
-        "any", {"bidi-controls@1": "reject", "controls@1": "reject"}, bom="strip",
+        "any", {"blank@1": "reject", "controls@1": "reject"}, bom="strip",
     )
 
 
@@ -388,7 +391,7 @@ def short_examples():
         "label:greek-text+latin-text:graphemes=..80",
         # Any order, canonicalized, and a preset alone.
         "label:latin-text+greek-text",
-        "any:emoji=reject,bidi-controls=reject",
+        "any:emoji=reject,direction-overrides=reject",
         "label:any:outer-whitespace=permit,bom=strip",
         "prose",
         "source",
@@ -460,13 +463,13 @@ def invalid_examples(valid):
     # Noncanonical spellings with a correct checksum
     yield "pack-order", sealed(label_body.replace("greek-text@1+latin-text@1", "latin-text@1+greek-text@1")), "Noncanonical"
     yield "setting-order", sealed(
-        every_unit_body.replace("bidi-controls@1=reject,bytes=..96", "bytes=..96,bidi-controls@1=reject")
+        every_unit_body.replace("blank@1=reject,bytes=..96", "bytes=..96,blank@1=reject")
     ), "Noncanonical"
     yield "leading-zero", sealed(label_body.replace("graphemes=..80", "graphemes=..080")), "InvalidSyntax"
     yield "redundant-bom", sealed(f"{head}any:bom=text"), "RedundantSetting"
     yield "bom-value", sealed(f"{head}any:bom=signature"), "InvalidSyntax"
     yield "duplicate-pack", sealed(f"{head}latin-text@1+latin-text@1"), "Duplicate"
-    yield "duplicate-rule", sealed(f"{head}any:bidi-controls@1=reject,bidi-controls@1=reject"), "Duplicate"
+    yield "duplicate-rule", sealed(f"{head}any:direction-overrides@1=reject,direction-overrides@1=reject"), "Duplicate"
     yield "duplicate-limit", sealed(f"{head}any:graphemes=..80,graphemes=1.."), "Duplicate"
     yield "empty-settings-section", sealed(f"{head}latin-text@1:"), "InvalidSyntax"
     yield "empty-repertoire", sealed(f"{head}:emoji@1=reject"), "InvalidSyntax"
@@ -540,7 +543,7 @@ def short_invalid_examples():
     yield "custom", "custom:any", "UnknownId"
     yield "custom-base", "custom+prose:latin-text:emoji=reject", "InvalidSyntax"
     yield "duplicate-setting", "any:emoji=reject,emoji=reject", "Duplicate"
-    yield "contradictory-setting", "any:emoji=reject,bidi-controls=reject,emoji=permit", "Duplicate"
+    yield "contradictory-setting", "any:emoji=reject,direction-overrides=reject,emoji=permit", "Duplicate"
     yield "duplicate-pack", "latin-text+east-asian-text+latin-text", "Duplicate"
     yield "duplicate-pack-family", "latin-text+latin-text@1", "Duplicate"
     yield "unknown-preset", "prose@9:any", "UnknownId"

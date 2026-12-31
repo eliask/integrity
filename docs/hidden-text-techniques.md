@@ -27,7 +27,7 @@ Run `text-inspect --policy source FILE` on untrusted text bound for a language m
 
 - **What it does.** Direction controls display text in a different order from the one the program reads.
 - **Status.** Direction controls: closed. Direction marks: closed except in `prose`.
-- **How.** `bidi-controls`; `direction-marks`. [Bidi controls](failure-classes.md#bidi-controls).
+- **How.** `direction-overrides`, `direction-isolates` and `direction-embeddings`; `direction-marks`. [Bidi controls](failure-classes.md#bidi-controls).
 - **See it.** `printf 'a\u202Eb' | text-inspect --policy source` is refused; `printf 'a\u200Fb' | text-inspect --policy prose` passes.
 
 ## Homoglyphs inside a word
@@ -135,8 +135,14 @@ Every entry is the result of running its example, read as a file's bytes; the re
   - **Presets.** `prose`: Passes. `label`: Refuses (`direction-marks`). `source`: Refuses (`direction-marks`).
   - **Review.** Notes: direction mark.
 - **A right-to-left override**: `a\u{202E}b`
-  - **Presets.** `prose`: Refuses (`bidi-controls`, `invisibles`). `label`: Refuses (`bidi-controls`, `invisibles`). `source`: Refuses (`bidi-controls`, `invisibles`).
+  - **Presets.** `prose`: Refuses (`direction-overrides`). `label`: Refuses (`direction-overrides`). `source`: Refuses (`direction-overrides`).
   - **Review.** Warns: direction override.
+- **A right-to-left isolate before a return, as in Trojan Source**: `then \u{2067}''' ;return`
+  - **Presets.** `prose`: Refuses (`direction-isolates`). `label`: Refuses (`direction-isolates`). `source`: Refuses (`direction-isolates`).
+  - **Review.** Warns: direction isolate.
+- **A right-to-left embedding that shows 1 - 2 as 2 - 1**: `x = \u{202B}1 - 2\u{202C}`
+  - **Presets.** `prose`: Refuses (`direction-embeddings`). `label`: Refuses (`direction-embeddings`). `source`: Refuses (`direction-embeddings`).
+  - **Review.** Warns: direction embedding, end of direction formatting.
 - **A word joiner between two characters, as in base+delta**: `base\u{2060}+delta`
   - **Presets.** `prose`: Passes. `label`: Removes U+2060 (`word-joiners`). `source`: Refuses (`word-joiners`).
   - **Review.** Notes: word joiner.
@@ -153,7 +159,7 @@ Every entry is the result of running its example, read as a file's bytes; the re
   - **Presets.** `prose`: Refuses (`invisibles`). `label`: Refuses (`invisibles`). `source`: Refuses (`invisibles`).
   - **Review.** Warns: unexplained variation selectors.
 - **Tag characters that spell hi**: `ok\u{E0068}\u{E0069}`
-  - **Presets.** `prose`: Refuses (`invisibles`, `tag-payloads`). `label`: Refuses (`invisibles`, `tag-payloads`). `source`: Refuses (`invisibles`, `tag-payloads`).
+  - **Presets.** `prose`: Refuses (`tag-payloads`). `label`: Refuses (`tag-payloads`). `source`: Refuses (`tag-payloads`).
   - **Review.** Warns: hidden tag characters.
 - **The flag of England, a tag sequence**: `\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}`
   - **Presets.** `prose`: Passes. `label`: Passes. `source`: Passes.

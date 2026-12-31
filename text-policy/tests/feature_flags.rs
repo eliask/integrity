@@ -530,7 +530,7 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
         .action(RuleId::CR, Action::Repair)
         .action(RuleId::NON_NFC, Action::Repair)
         .action(RuleId::CONTROLS, Action::Reject)
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .action(RuleId::TAG_PAYLOADS, Action::Reject)
         .build()
         .unwrap();
@@ -568,7 +568,7 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
     assert!(matches!(
         violation.reason(),
         Reason::Rule {
-            id: RuleId::BIDI_CONTROLS,
+            id: RuleId::DIRECTION_OVERRIDES,
             ..
         }
     ));
@@ -576,7 +576,7 @@ fn minimal_unrestricted_core_policy_evaluates_and_formats_scalar_refusals() {
     if cfg!(feature = "scalar-names") {
         assert!(desc.contains("RIGHT-TO-LEFT OVERRIDE"), "got: {desc}");
     } else {
-        assert_eq!(desc, "bidi-controls matched U+202E");
+        assert_eq!(desc, "direction-overrides matched U+202E");
     }
 
     let ctrl = refused(Input::Str("a\x07b"));

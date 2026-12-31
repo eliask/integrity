@@ -273,7 +273,7 @@ fn rule_conflict_and_limit_refusals_locate_every_violation() {
     // 1. Every rule and repertoire match of the failing stage, by start, end and catalogue order.
     let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::packs(PackId::LATIN_TEXT.into()))
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .action(RuleId::CONTROLS, Action::Reject)
         .build()
         .unwrap();
@@ -291,7 +291,7 @@ fn rule_conflict_and_limit_refusals_locate_every_violation() {
             ),
             (
                 Reason::Rule {
-                    id: RuleId::BIDI_CONTROLS,
+                    id: RuleId::DIRECTION_OVERRIDES,
                     kind: scalar_kind('\u{202E}'),
                 },
                 exact(2, 5)
@@ -821,7 +821,7 @@ fn utf16_output_bytes_count_decoded_and_repaired_utf8() {
 fn refused_candidate_is_charged_once_and_omitted_over_the_output_cap() {
     let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .build()
         .unwrap();
     let utf16_units: Vec<u16> = "ok\u{202E}".encode_utf16().collect();
@@ -840,7 +840,7 @@ fn refused_candidate_is_charged_once_and_omitted_over_the_output_cap() {
         assert_eq!(refusal.at(), CheckPoint::Candidate);
         assert_eq!(
             refusal.violations()[0].reason().subject(),
-            Subject::Rule(RuleId::BIDI_CONTROLS)
+            Subject::Rule(RuleId::DIRECTION_OVERRIDES)
         );
         refusal.diagnostic().map(|kept| kept.text().to_owned())
     };
@@ -927,7 +927,7 @@ fn two_fields_share_one_host_allowance_through_options_alone() {
     let field2 = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::CR, Action::Repair)
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .limit(
             Unit::Scalars,
             LimitBounds {
@@ -945,7 +945,7 @@ fn two_fields_share_one_host_allowance_through_options_alone() {
         ("ok\rline", FieldOutcome::Accepted("ok\nline".into())),
         (
             "bad\u{202E}txt",
-            FieldOutcome::Refused(Some(RuleId::BIDI_CONTROLS)),
+            FieldOutcome::Refused(Some(RuleId::DIRECTION_OVERRIDES)),
         ),
     ] {
         let exact = (raw1.len() + raw2.len()) as u64;

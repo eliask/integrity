@@ -130,7 +130,7 @@ impl RuleDescriptor {
 enum RuleIdInner {
     TagPayloads,
     Emoji,
-    BidiControls,
+    DirectionOverrides,
     DirectionMarks,
     Invisibles,
     Controls,
@@ -163,6 +163,8 @@ enum RuleIdInner {
     ReplacementCharacters,
     ApostropheVariants,
     IdeographicSpace,
+    DirectionIsolates,
+    DirectionEmbeddings,
 }
 
 /// Opaque versioned handle identifying a catalogue rule.
@@ -177,7 +179,7 @@ pub struct RuleId(RuleIdInner);
 impl RuleId {
     pub const TAG_PAYLOADS: Self = Self(RuleIdInner::TagPayloads);
     pub const EMOJI: Self = Self(RuleIdInner::Emoji);
-    pub const BIDI_CONTROLS: Self = Self(RuleIdInner::BidiControls);
+    pub const DIRECTION_OVERRIDES: Self = Self(RuleIdInner::DirectionOverrides);
     pub const DIRECTION_MARKS: Self = Self(RuleIdInner::DirectionMarks);
     pub const INVISIBLES: Self = Self(RuleIdInner::Invisibles);
     pub const CONTROLS: Self = Self(RuleIdInner::Controls);
@@ -210,12 +212,14 @@ impl RuleId {
     pub const REPLACEMENT_CHARACTERS: Self = Self(RuleIdInner::ReplacementCharacters);
     pub const APOSTROPHE_VARIANTS: Self = Self(RuleIdInner::ApostropheVariants);
     pub const IDEOGRAPHIC_SPACE: Self = Self(RuleIdInner::IdeographicSpace);
+    pub const DIRECTION_ISOLATES: Self = Self(RuleIdInner::DirectionIsolates);
+    pub const DIRECTION_EMBEDDINGS: Self = Self(RuleIdInner::DirectionEmbeddings);
 
     /// Every catalogue rule.
     pub const ALL: &'static [Self] = &[
         Self::TAG_PAYLOADS,
         Self::EMOJI,
-        Self::BIDI_CONTROLS,
+        Self::DIRECTION_OVERRIDES,
         Self::DIRECTION_MARKS,
         Self::INVISIBLES,
         Self::CONTROLS,
@@ -248,6 +252,8 @@ impl RuleId {
         Self::REPLACEMENT_CHARACTERS,
         Self::APOSTROPHE_VARIANTS,
         Self::IDEOGRAPHIC_SPACE,
+        Self::DIRECTION_ISOLATES,
+        Self::DIRECTION_EMBEDDINGS,
     ];
 
     /// Exact versioned rule ID, such as `"emoji@1"`.
@@ -301,9 +307,8 @@ impl RuleId {
         None
     }
 
-    const RULES_BY_ID: [(&'static str, RuleId); 35] = [
+    const RULES_BY_ID: [(&'static str, RuleId); 37] = [
         ("apostrophe-variants@1", RuleId::APOSTROPHE_VARIANTS),
-        ("bidi-controls@1", RuleId::BIDI_CONTROLS),
         ("blank-substitutes@1", RuleId::BLANK_SUBSTITUTES),
         ("blank@1", RuleId::BLANK),
         ("controls-except-lf@1", RuleId::CONTROLS_EXCEPT_LF),
@@ -311,7 +316,10 @@ impl RuleId {
         ("controls@1", RuleId::CONTROLS),
         ("cr@1", RuleId::CR),
         ("detached-marks@1", RuleId::DETACHED_MARKS),
+        ("direction-embeddings@1", RuleId::DIRECTION_EMBEDDINGS),
+        ("direction-isolates@1", RuleId::DIRECTION_ISOLATES),
         ("direction-marks@1", RuleId::DIRECTION_MARKS),
+        ("direction-overrides@1", RuleId::DIRECTION_OVERRIDES),
         ("emoji@1", RuleId::EMOJI),
         ("excessive-marks@1", RuleId::EXCESSIVE_MARKS),
         ("hyphen-variants@1", RuleId::HYPHEN_VARIANTS),
@@ -386,9 +394,8 @@ impl RuleId {
             i += 1;
         }
 
-        const RULES_BY_FAMILY: [(&str, RuleId); 35] = [
+        const RULES_BY_FAMILY: [(&str, RuleId); 37] = [
             ("apostrophe-variants", RuleId::APOSTROPHE_VARIANTS),
-            ("bidi-controls", RuleId::BIDI_CONTROLS),
             ("blank", RuleId::BLANK),
             ("blank-substitutes", RuleId::BLANK_SUBSTITUTES),
             ("controls", RuleId::CONTROLS),
@@ -396,7 +403,10 @@ impl RuleId {
             ("controls-except-tab-lf", RuleId::CONTROLS_EXCEPT_TAB_LF),
             ("cr", RuleId::CR),
             ("detached-marks", RuleId::DETACHED_MARKS),
+            ("direction-embeddings", RuleId::DIRECTION_EMBEDDINGS),
+            ("direction-isolates", RuleId::DIRECTION_ISOLATES),
             ("direction-marks", RuleId::DIRECTION_MARKS),
+            ("direction-overrides", RuleId::DIRECTION_OVERRIDES),
             ("emoji", RuleId::EMOJI),
             ("excessive-marks", RuleId::EXCESSIVE_MARKS),
             ("hyphen-variants", RuleId::HYPHEN_VARIANTS),
@@ -462,9 +472,9 @@ impl RuleId {
                 impact: None,
                 deletes_hidden: false,
             },
-            RuleIdInner::BidiControls => &RuleDescriptor {
-                id: "bidi-controls@1",
-                family: "bidi-controls",
+            RuleIdInner::DirectionOverrides => &RuleDescriptor {
+                id: "direction-overrides@1",
+                family: "direction-overrides",
                 matcher_priority: 3,
                 repair_priority: None,
                 impact: None,
@@ -726,6 +736,22 @@ impl RuleId {
                 impact: Some(RepairImpact::Layout),
                 deletes_hidden: false,
             },
+            RuleIdInner::DirectionIsolates => &RuleDescriptor {
+                id: "direction-isolates@1",
+                family: "direction-isolates",
+                matcher_priority: 37,
+                repair_priority: None,
+                impact: None,
+                deletes_hidden: false,
+            },
+            RuleIdInner::DirectionEmbeddings => &RuleDescriptor {
+                id: "direction-embeddings@1",
+                family: "direction-embeddings",
+                matcher_priority: 38,
+                repair_priority: None,
+                impact: None,
+                deletes_hidden: false,
+            },
         }
     }
 
@@ -797,7 +823,7 @@ mod catalogue_growth {
 
     use super::{IndexSet, RuleId, index_set_words, priority_order};
 
-    // Catalogues far wider than today's 35 rules and 4 packs, and than the 32 rules and 8 packs
+    // Catalogues far wider than today's 37 rules and 4 packs, and than the 32 rules and 8 packs
     // the sets once held.
     const ENTRIES: usize = 150;
 

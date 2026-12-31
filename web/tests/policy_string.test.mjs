@@ -287,7 +287,7 @@ test("with no field policy the page answers with the review and names no policy"
   // Rules chosen without a field make a policy that says what it checks.
   vm = await session.selectFieldProfile("none");
   assert.equal(vm.decision.kind, "none");
-  vm = await session.setRuleAction("bidi-controls", "reject");
+  vm = await session.setRuleAction("direction-overrides", "reject");
   assert.equal(vm.policyPanel.applied.label, "Selected checks (1 rule)");
   assert.equal(vm.decision.policyName, "Selected checks (1 rule)");
   assert.equal(vm.decision.heading, "Accepted unchanged; the review still warns: 1");

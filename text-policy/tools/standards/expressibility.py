@@ -107,7 +107,7 @@ def main() -> None:
 
     # Closest text-policy rule sets for PRECIS FreeformClass and IdentifierClass (no repairs).
     base_rules = {
-        "bidi-controls": "reject",
+        "direction-overrides": "reject",
         "controls": "reject",
         "direction-marks": "reject",
         "ideographic-space": "reject",

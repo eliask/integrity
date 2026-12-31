@@ -2,9 +2,9 @@
 
 On a new repository, `source` as a pull-request check refuses only defects. Of 28,113 commits in eleven flagship repositories, it refused 13 for something new text should never hold: zero-width spaces and a NO BREAK HERE control in shipped translations and comments, a byte order mark before the `#!` of a C# script, and a file committed by accident. Put [the pull-request workflow](../../recipes.md#check-a-pull-request) on a new repository as it is.
 
-An existing repository also holds what older conventions or tests put there on purpose, and the same check refused 90 more flagship commits for it: test inputs, text in legacy encodings, generated files, and form feeds that GNU code indents. Name each such path in the repository's `.text-policy`, with a path line that leaves it out or gives it its own policy; every other path keeps `source`. GCC needs 20 path lines, PHP 18 and Firefox's translations 3. With them GCC and PHP refuse only the defects, Firefox's translations refuse the defects and 7 commits that rewrite old embeddings, and a right-to-left override planted under any of those lines is still refused.
+An existing repository also holds what older conventions or tests put there on purpose, and the same check refused 91 more flagship commits for it: test inputs, text in legacy encodings, generated files, a binary archive, and form feeds that GNU code indents. Name each such path in the repository's `.text-policy`, with a path line that leaves it out or gives it its own policy; every other path keeps `source`. GCC needs 20 path lines, PHP 19 and Firefox's translations 16, of which 5 admit the embeddings old Arabic, Persian, Southern Luri, Hebrew and Urdu messages hold. With them all three refuse only the defects, and a right-to-left override, and under a policy line an isolate, planted under any of those lines is still refused.
 
-On 24 repositories chosen to span writing systems, a stress grid rather than a sample, 680 of 35,604 commits were refused. 248 added a defect, such as 718 Odia LibreOffice messages ending in an unassigned code point, and 194 added direction marks, soft hyphens or word joiners to translations, which new right-to-left and long-word translations need and the [translation path line](../../recipes.md#check-localization-data-with-direction-marks) accepts. The other 238 hold test data, character lists, keyboard definitions or legacy content. Each class below says which of the three it is, and each finding names its repository, file and commit.
+On 24 repositories chosen to span writing systems, a stress grid rather than a sample, 1,029 of 35,604 commits were refused. 249 added a defect, such as 718 Odia LibreOffice messages ending in an unassigned code point, and 194 added direction marks, soft hyphens or word joiners to translations, which new right-to-left and long-word translations need and the [translation path line](../../recipes.md#check-localization-data-with-direction-marks) accepts. The other 586 hold test data, character lists, keyboard definitions, built bundles or legacy content. Each class below says which of the three it is, and each finding names its repository, file and commit.
 
 ## What a new repository gets
 
@@ -20,17 +20,19 @@ Each refused commit counts once, under the most serious of its refused places:
 | Hidden characters with no role | a | 11 | 231 |
 | Unassigned code points | a | 0 | 15 |
 | Misplaced byte order mark | a | 1 | 2 |
+| Hidden characters in a file name | a | 0 | 1 |
 | File committed by accident | a | 1 | 0 |
 | Marks in translations | b | 0 | 194 |
+| Generated and vendored files | c | 5 | 354 |
 | Character lists and data | c | 2 | 120 |
 | Test data | c | 79 | 42 |
 | Keyboard definitions | c | 0 | 51 |
-| Generated and vendored files | c | 5 | 9 |
 | Legacy encodings | c | 3 | 9 |
 | Embeddings in translations | c | 0 | 6 |
+| Binary files without a NUL byte | c | 1 | 3 |
 | Form feed not alone on its line | c | 1 | 0 |
 | Vowel separator before a suffix | c | 0 | 1 |
-| All refused commits | | 103 | 680 |
+| All refused commits | | 104 | 1,029 |
 <!-- END TABLE: classes -->
 
 [classes.toml](../../../tools/repo-corpus/classes.toml) gives each class its paths, rules and characters, and `repo_corpus.py tables` fails while a refused place has none.
@@ -47,6 +49,10 @@ Each refused commit counts once, under the most serious of its refused places:
 ### Misplaced byte order mark (a)
 
 - **What:** a U+FEFF before the `#!` of Roslyn's `eng/snap.cs`, which stops the script from running directly, and inside a Nextcloud app file and a Tamil Firefox file, where it does nothing but hide. A leading one is the file's encoding signature, which `source` accepts.
+
+### Hidden characters in a file name (a)
+
+- **What:** Keyman `8feb96f5ce16` added a keyboard in a directory under `release/a/` whose name is two U+200F RIGHT-TO-LEFT MARKs followed by `anglish_dvorak`; the marks have no role in a Latin name and are invisible in a file listing. Each file's name is checked under the policy that judges the file, so the commit is refused although every file in it passes.
 
 ### File committed by accident (a)
 
@@ -75,9 +81,14 @@ Each refused commit counts once, under the most serious of its refused places:
 - **What:** GCC's Latin-1 and ISO-8859-7 catalogues (`libcpp/po/ca.po`, `libcpp/po/el.po`, `libstdc++-v3/po/fr.po`) and vendored C# files with a Latin-1 copyright byte, Bash's Latin-1 `ChangeLog` and Afrikaans catalogue, and Firefox's Hunspell dictionaries in the ISO-8859 encodings their `.aff` files declare. No rule reads them until they are converted to UTF-8.
 - **Accommodation:** a `skip` line naming each file, so a new file in a legacy encoding is still refused.
 
+### Binary files without a NUL byte (c)
+
+- **What:** PHP's PEAR installer, a PHP stub followed by the archive's bytes, and Organic Maps' drawing rules in `data/drules_proto*.bin`, which are protocol buffers. `.gitattributes` marks both binary, and a binary entry is checked when its first 8,000 bytes hold no NUL byte, git's own test for text, so these are refused as text that is not UTF-8.
+- **Accommodation:** a `skip` line naming each file.
+
 ### Generated and vendored files (c)
 
-- **What:** `configure` scripts that use BEL as a separator (GCC, Bash), formatted manual pages with backspace overstrike and Info files with U+001F (Bash), Libtool's coloured `ltmain.sh` (PHP), gettext's `en@boldquot.po` with ESC bold (Bash), a Yarn release in emojibase, and vendored code in Node.js, GCC and MediaWiki.
+- **What:** Nextcloud's webpack bundles in `dist/`, which carry the hidden characters of the libraries they bundle and which `.gitattributes` marks binary, though they are text, so a pull-request check reads them; `configure` scripts that use BEL as a separator (GCC, Bash), formatted manual pages with backspace overstrike and Info files with U+001F (Bash), Libtool's coloured `ltmain.sh` (PHP), gettext's `en@boldquot.po` with ESC bold (Bash), a Yarn release in emojibase, and vendored code in Node.js, GCC and MediaWiki.
 - **Accommodation:** a `skip` line for each generated or vendored file.
 
 ### Form feed not alone on its line (c)
@@ -98,18 +109,18 @@ Each refused commit counts once, under the most serious of its refused places:
 ### Embeddings in translations (c)
 
 - **What:** Hebrew, Arabic and Kurdish LibreOffice messages wrap a placeholder in U+202A LEFT-TO-RIGHT EMBEDDING ... U+202C POP DIRECTIONAL FORMATTING inside right-to-left marks, as do some Firefox and MediaWiki strings. The Unicode Bidirectional Algorithm encourages isolates instead of embeddings in new documents, and new translations need neither, since a mark around the placeholder or the program that formats the message isolates it. [UAX #9, section 2](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters)
-- **Accommodation:** none yet. A pull request that leaves those lines alone passes, since the check reports only the lines a change adds; one that rewrites them is refused. A path line that admits embeddings alone needs a rule that tells embeddings from overrides and isolates, which `bidi-controls` and `invisibles` both cover today; that rule grows the engine, so it waits for the work on its size. Isolates stay refused: LibreOffice's catalogues hold 1,392 lines with an embedding and none with an isolate, Firefox's 99 and 1, MediaWiki's 16 and none, CLDR's 6 and none.
+- **Accommodation:** a path line for each locale whose catalogues hold them, ahead of the translation line, that also permits `direction-embeddings`: rewriting an old message passes, and an override or an isolate added there is still refused, since each has a rule of its own. An embedding alone still reorders code, so `source` keeps refusing it everywhere else. Isolates stay refused too: LibreOffice's catalogues hold 1,392 lines with an embedding and none with an isolate, Firefox's 99 and 1, MediaWiki's 16 and none, CLDR's 6 and none. [Bidirectional controls](../../policies.md#bidirectional-controls) · [LibreOffice's translations](#libreoffices-translations) · [MediaWiki](#mediawiki) · [Firefox's translations](#firefoxs-translations)
 
 ### Vowel separator before a suffix (c)
 
 - **What:** U+180E MONGOLIAN VOWEL SEPARATOR before a letter that is not a word-final A or E, as in MediaWiki's Mongolian messages (`languages/i18n/codex/mvf.json`) and the gege converter's notes on spellings. The Unicode Standard names the separator only before a final A or E, which every preset accepts, and writes a separated suffix after U+202F NARROW NO-BREAK SPACE; the separator before a suffix is an older input method's habit. [The Unicode Standard 18.0, section 13.5](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-13/#G27934)
-- **Accommodation:** a path line for the files that hold it, with `invisibles` permitted.
+- **Accommodation:** none yet. Permitting `invisibles` for the files would also admit the stray joiners next to the separators, as in MediaWiki's `languages/i18n/datetime/mvf.json`, so the separator needs an owner of its own before a path line can admit it alone.
 
 ## What adopting it on an existing repository takes
 
 A repository names its exceptions in `.text-policy`, the policy file the workflow already reads from the pull request's base commit: after the policy line, a path line holds a pattern and either `skip` or a pinned policy, and the first line that matches a path decides. A workflow's own pathspecs would not do, since a pull request can change the workflow it runs under; a pull request that adds a path line is judged without it. Each report names the line that judged a file, and each file a `skip` line leaves out is listed as not checked in every run. [Accommodate what an existing repository holds](../../recipes.md#accommodate-what-an-existing-repository-holds) · [Policy files](../../inspector.md#policy-strings)
 
-The files below are what three of the repositories need for the replayed ranges. `repo_corpus.py accommodate` replays every commit `source` refused under the file, then plants U+202E RIGHT-TO-LEFT OVERRIDE, the Trojan Source character, under each path line: on a new line of a file a policy line covers, or in a new file beside the files a `skip` line names.
+The files below are what five of the repositories need for the replayed ranges. `repo_corpus.py accommodate` replays every commit `source` refused under the file and fails if a commit `source` refused for a defect is not refused for one under the file; a commit whose refusal kept only places on lines it did not add is checked again on the lines it adds. It then plants U+202E RIGHT-TO-LEFT OVERRIDE, the Trojan Source character, under each path line: on a new line of a file a policy line covers, or in a new file beside the files a `skip` line names. Under a policy line it also plants U+2067 RIGHT-TO-LEFT ISOLATE, which must be refused, and where the line permits `direction-embeddings`, U+202B RIGHT-TO-LEFT EMBEDDING, alone in the file, which must pass.
 
 ### GCC
 
@@ -117,73 +128,88 @@ The files below are what three of the repositories need for the replayed ranges.
 Refused commits with `source`: 17 (4 of kind a, 13 of kind c); with [gcc.text-policy](../../../tools/repo-corpus/accommodations/gcc.text-policy): 4 (4 of kind a).
 
 ```text
-$ # planted under gcc/testsuite/ada/acats-4/tests/cxa/cxa3005.a
+$ # planted under gcc/testsuite/ada/acats-4/tests/cxa/cxa3005.a: planted \u202egpj.exe
 gcc/testsuite/ada/acats-4/tests/cxa/planted.txt: .text-policy line 28: refused: 1 place on the changed lines
-gcc/testsuite/ada/acats-4/tests/cxa/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+gcc/testsuite/ada/acats-4/tests/cxa/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under gcc/testsuite/gfortran.dg/intrinsic_actual_4.f90
+$ # planted under gcc/testsuite/gfortran.dg/intrinsic_actual_4.f90: planted \u202egpj.exe
 gcc/testsuite/gfortran.dg/planted.txt: .text-policy line 28: refused: 1 place on the changed lines
-gcc/testsuite/gfortran.dg/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+gcc/testsuite/gfortran.dg/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under gcc/testsuite/rust/compile/macros/builtin/invalid_utf8
+$ # planted under gcc/testsuite/rust/compile/macros/builtin/invalid_utf8: planted \u202egpj.exe
 gcc/testsuite/rust/compile/macros/builtin/planted.txt: .text-policy line 28: refused: 1 place on the changed lines
-gcc/testsuite/rust/compile/macros/builtin/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+gcc/testsuite/rust/compile/macros/builtin/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under libstdc++-v3/testsuite/22_locale/*/*/*/2.cc
+$ # planted under libstdc++-v3/testsuite/22_locale/*/*/*/2.cc: planted \u202egpj.exe
 libstdc++-v3/testsuite/22_locale/codecvt/always_noconv/wchar_t/planted.txt: .text-policy line 29: refused: 1 place on the changed lines
-libstdc++-v3/testsuite/22_locale/codecvt/always_noconv/wchar_t/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+libstdc++-v3/testsuite/22_locale/codecvt/always_noconv/wchar_t/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under libstdc++-v3/testsuite/22_locale/collate_byname/named_equivalence.cc
+$ # planted under libstdc++-v3/testsuite/22_locale/collate_byname/named_equivalence.cc: planted \u202egpj.exe
 libstdc++-v3/testsuite/22_locale/collate_byname/planted.txt: .text-policy line 29: refused: 1 place on the changed lines
-libstdc++-v3/testsuite/22_locale/collate_byname/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+libstdc++-v3/testsuite/22_locale/collate_byname/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under libstdc++-v3/testsuite/22_locale/ctype/cons/char/1.cc
+$ # planted under libstdc++-v3/testsuite/22_locale/ctype/cons/char/1.cc: planted \u202egpj.exe
 libstdc++-v3/testsuite/22_locale/ctype/cons/char/planted.txt: .text-policy line 29: refused: 1 place on the changed lines
-libstdc++-v3/testsuite/22_locale/ctype/cons/char/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+libstdc++-v3/testsuite/22_locale/ctype/cons/char/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under libstdc++-v3/testsuite/22_locale/time_put/put/char/9780-1.cc
+$ # planted under libstdc++-v3/testsuite/22_locale/time_put/put/char/9780-1.cc: planted \u202egpj.exe
 libstdc++-v3/testsuite/22_locale/time_put/put/char/planted.txt: .text-policy line 29: refused: 1 place on the changed lines
-libstdc++-v3/testsuite/22_locale/time_put/put/char/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+libstdc++-v3/testsuite/22_locale/time_put/put/char/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under libstdc++-v3/testsuite/27_io/basic_filebuf/cons/wchar_t/10132-1.cc
+$ # planted under libstdc++-v3/testsuite/27_io/basic_filebuf/cons/wchar_t/10132-1.cc: planted \u202egpj.exe
 libstdc++-v3/testsuite/27_io/basic_filebuf/cons/wchar_t/planted.txt: .text-policy line 29: refused: 1 place on the changed lines
-libstdc++-v3/testsuite/27_io/basic_filebuf/cons/wchar_t/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+libstdc++-v3/testsuite/27_io/basic_filebuf/cons/wchar_t/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under libcpp/po/ca.po
+$ # planted under libcpp/po/ca.po: planted \u202egpj.exe
 libcpp/po/planted.txt: .text-policy: refused: 1 place on the changed lines
-libcpp/po/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+libcpp/po/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under libstdc++-v3/po/fr.po
+$ # planted under libstdc++-v3/po/fr.po: planted \u202egpj.exe
 libstdc++-v3/po/planted.txt: .text-policy: refused: 1 place on the changed lines
-libstdc++-v3/po/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+libstdc++-v3/po/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under zlib/contrib/dotzlib/DotZLib/*.cs
+$ # planted under zlib/contrib/dotzlib/DotZLib/*.cs: planted \u202egpj.exe
 zlib/contrib/dotzlib/DotZLib/planted.txt: .text-policy: refused: 1 place on the changed lines
-zlib/contrib/dotzlib/DotZLib/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+zlib/contrib/dotzlib/DotZLib/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under **/configure
+$ # planted under **/configure: planted \u202egpj.exe
 libga68/planted.txt: .text-policy: refused: 1 place on the changed lines
-libga68/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+libga68/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under libgrust/rustc-lib/core/src/char/methods.rs
+$ # planted under libgrust/rustc-lib/core/src/char/methods.rs: planted \u202egpj.exe
 libgrust/rustc-lib/core/src/char/planted.txt: .text-policy: refused: 1 place on the changed lines
-libgrust/rustc-lib/core/src/char/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+libgrust/rustc-lib/core/src/char/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under contrib/unicode/emoji-data.txt
+$ # planted under contrib/unicode/emoji-data.txt: planted \u202egpj.exe
 contrib/unicode/planted.txt: .text-policy: refused: 1 place on the changed lines
-contrib/unicode/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+contrib/unicode/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under gcc/testsuite/**
+$ # planted under gcc/testsuite/**: planted \u202egpj.exe
 gcc/testsuite/ada/acats-3/elabd.lst: .text-policy line 28: refused: 1 place on the changed lines
-gcc/testsuite/ada/acats-3/elabd.lst:6:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+gcc/testsuite/ada/acats-3/elabd.lst:6:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under libstdc++-v3/testsuite/**
+$ # planted under gcc/testsuite/**: planted \u2067isolated\u2069
+gcc/testsuite/ada/acats-3/elabd.lst: .text-policy line 28: refused: 2 places on the changed lines
+gcc/testsuite/ada/acats-3/elabd.lst:6:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+gcc/testsuite/ada/acats-3/elabd.lst:6:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under libstdc++-v3/testsuite/**: planted \u202egpj.exe
 libstdc++-v3/testsuite/ext/unicode/properties.cc: .text-policy line 29: refused: 1 place on the changed lines
-libstdc++-v3/testsuite/ext/unicode/properties.cc:129:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+libstdc++-v3/testsuite/ext/unicode/properties.cc:129:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under gcc/algol68/Make-lang.in
+$ # planted under libstdc++-v3/testsuite/**: planted \u2067isolated\u2069
+libstdc++-v3/testsuite/ext/unicode/properties.cc: .text-policy line 29: refused: 2 places on the changed lines
+libstdc++-v3/testsuite/ext/unicode/properties.cc:129:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+libstdc++-v3/testsuite/ext/unicode/properties.cc:129:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under gcc/algol68/Make-lang.in: planted \u202egpj.exe
 gcc/algol68/Make-lang.in: .text-policy line 31: refused: 1 place on the changed lines
-gcc/algol68/Make-lang.in:288:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+gcc/algol68/Make-lang.in:288:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under gcc/algol68/Make-lang.in: planted \u2067isolated\u2069
+gcc/algol68/Make-lang.in: .text-policy line 31: refused: 2 places on the changed lines
+gcc/algol68/Make-lang.in:288:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+gcc/algol68/Make-lang.in:288:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
 exit 1
 ```
 <!-- END WITNESS: gcc -->
@@ -191,60 +217,69 @@ exit 1
 ### PHP
 
 <!-- BEGIN WITNESS: php-src -->
-Refused commits with `source`: 20 (20 of kind c); with [php-src.text-policy](../../../tools/repo-corpus/accommodations/php-src.text-policy): 0 (none).
+Refused commits with `source`: 21 (21 of kind c); with [php-src.text-policy](../../../tools/repo-corpus/accommodations/php-src.text-policy): 0 (none).
 
 ```text
-$ # planted under ext/standard/tests/file/windows_mb_path/*.phpt
-ext/standard/tests/file/windows_mb_path/planted.txt: .text-policy line 24: refused: 1 place on the changed lines
-ext/standard/tests/file/windows_mb_path/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under ext/standard/tests/file/windows_mb_path/*.phpt: planted \u202egpj.exe
+ext/standard/tests/file/windows_mb_path/planted.txt: .text-policy line 26: refused: 1 place on the changed lines
+ext/standard/tests/file/windows_mb_path/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under ext/iconv/tests/eucjp2iso2022jp.phpt
-ext/iconv/tests/planted.txt: .text-policy line 24: refused: 1 place on the changed lines
-ext/iconv/tests/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under ext/iconv/tests/eucjp2iso2022jp.phpt: planted \u202egpj.exe
+ext/iconv/tests/planted.txt: .text-policy line 26: refused: 1 place on the changed lines
+ext/iconv/tests/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under ext/mbstring/tests/mb_ereg*.phpt
-ext/mbstring/tests/planted.txt: .text-policy line 24: refused: 1 place on the changed lines
-ext/mbstring/tests/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under ext/mbstring/tests/mb_ereg*.phpt: planted \u202egpj.exe
+ext/mbstring/tests/planted.txt: .text-policy line 26: refused: 1 place on the changed lines
+ext/mbstring/tests/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under ext/calendar/tests/jdtojewish.phpt
-ext/calendar/tests/planted.txt: .text-policy line 24: refused: 1 place on the changed lines
-ext/calendar/tests/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under ext/calendar/tests/jdtojewish.phpt: planted \u202egpj.exe
+ext/calendar/tests/planted.txt: .text-policy line 26: refused: 1 place on the changed lines
+ext/calendar/tests/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under ext/fileinfo/tests/magic*
-ext/fileinfo/tests/planted.txt: .text-policy line 24: refused: 1 place on the changed lines
-ext/fileinfo/tests/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under ext/fileinfo/tests/magic*: planted \u202egpj.exe
+ext/fileinfo/tests/planted.txt: .text-policy line 26: refused: 1 place on the changed lines
+ext/fileinfo/tests/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under ext/intl/tests/msgfmt_format_error4.phpt
-ext/intl/tests/planted.txt: .text-policy line 24: refused: 1 place on the changed lines
-ext/intl/tests/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under ext/intl/tests/msgfmt_format_error4.phpt: planted \u202egpj.exe
+ext/intl/tests/planted.txt: .text-policy line 26: refused: 1 place on the changed lines
+ext/intl/tests/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under ext/ldap/tests/ldap_set_option_leak_attrvalue_context.phpt
-ext/ldap/tests/planted.txt: .text-policy line 24: refused: 1 place on the changed lines
-ext/ldap/tests/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under ext/ldap/tests/ldap_set_option_leak_attrvalue_context.phpt: planted \u202egpj.exe
+ext/ldap/tests/planted.txt: .text-policy line 26: refused: 1 place on the changed lines
+ext/ldap/tests/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under ext/standard/tests/array/sort/locale_sort.phpt
-ext/standard/tests/array/sort/planted.txt: .text-policy line 24: refused: 1 place on the changed lines
-ext/standard/tests/array/sort/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under ext/standard/tests/array/sort/locale_sort.phpt: planted \u202egpj.exe
+ext/standard/tests/array/sort/planted.txt: .text-policy line 26: refused: 1 place on the changed lines
+ext/standard/tests/array/sort/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under ext/standard/tests/image/gh20582.phpt
-ext/standard/tests/image/planted.txt: .text-policy line 24: refused: 1 place on the changed lines
-ext/standard/tests/image/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under ext/standard/tests/image/gh20582.phpt: planted \u202egpj.exe
+ext/standard/tests/image/planted.txt: .text-policy line 26: refused: 1 place on the changed lines
+ext/standard/tests/image/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under ext/standard/tests/strings/md5_file.phpt
-ext/standard/tests/strings/planted.txt: .text-policy line 24: refused: 1 place on the changed lines
-ext/standard/tests/strings/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under ext/standard/tests/strings/md5_file.phpt: planted \u202egpj.exe
+ext/standard/tests/strings/planted.txt: .text-policy line 26: refused: 1 place on the changed lines
+ext/standard/tests/strings/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under ext/gd/libgd/gdtestft.c
+$ # planted under ext/gd/libgd/gdtestft.c: planted \u202egpj.exe
 ext/gd/libgd/planted.txt: .text-policy: refused: 1 place on the changed lines
-ext/gd/libgd/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+ext/gd/libgd/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under build/ltmain.sh
+$ # planted under build/ltmain.sh: planted \u202egpj.exe
 build/planted.txt: .text-policy: refused: 1 place on the changed lines
-build/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+build/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under ext/*/tests/**
-ext/standard/tests/file/windows_mb_path/util.inc: .text-policy line 24: refused: 1 place on the changed lines
-ext/standard/tests/file/windows_mb_path/util.inc:136:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under pear/install-pear-nozlib.phar: planted \u202egpj.exe
+pear/planted.txt: .text-policy: refused: 1 place on the changed lines
+pear/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under ext/*/tests/**: planted \u202egpj.exe
+ext/standard/tests/file/windows_mb_path/util.inc: .text-policy line 26: refused: 1 place on the changed lines
+ext/standard/tests/file/windows_mb_path/util.inc:136:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under ext/*/tests/**: planted \u2067isolated\u2069
+ext/standard/tests/file/windows_mb_path/util.inc: .text-policy line 26: refused: 2 places on the changed lines
+ext/standard/tests/file/windows_mb_path/util.inc:136:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+ext/standard/tests/file/windows_mb_path/util.inc:136:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
 exit 1
 ```
 <!-- END WITNESS: php-src -->
@@ -252,19 +287,294 @@ exit 1
 ### Firefox's translations
 
 <!-- BEGIN WITNESS: firefox-l10n -->
-Refused commits with `source`: 239 (72 of kind a, 154 of kind b, 13 of kind c); with [firefox-l10n.text-policy](../../../tools/repo-corpus/accommodations/firefox-l10n.text-policy): 76 (69 of kind a, 7 of kind c).
+Refused commits with `source`: 239 (72 of kind a, 154 of kind b, 13 of kind c); with [firefox-l10n.text-policy](../../../tools/repo-corpus/accommodations/firefox-l10n.text-policy): 72 (72 of kind a).
 
 ```text
-$ # planted under */extensions/spellcheck/hunspell/*.aff
-pl/extensions/spellcheck/hunspell/planted.txt: .text-policy line 7: refused: 1 place on the changed lines
-pl/extensions/spellcheck/hunspell/planted.txt:1:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under hu/extensions/spellcheck/hunspell/hu.aff: planted \u202egpj.exe
+hu/extensions/spellcheck/hunspell/planted.txt: .text-policy line 23: refused: 1 place on the changed lines
+hu/extensions/spellcheck/hunspell/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
 exit 1
-$ # planted under */**
-ar/browser/browser/preferences/preferences.ftl: .text-policy line 7: refused: 1 place on the changed lines
-ar/browser/browser/preferences/preferences.ftl:1641:9: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+$ # planted under ja/extensions/spellcheck/hunspell/en-US.dic: planted \u202egpj.exe
+ja/extensions/spellcheck/hunspell/planted.txt: .text-policy line 23: refused: 1 place on the changed lines
+ja/extensions/spellcheck/hunspell/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under ja-JP-mac/extensions/spellcheck/hunspell/en-US.dic: planted \u202egpj.exe
+ja-JP-mac/extensions/spellcheck/hunspell/planted.txt: .text-policy line 23: refused: 1 place on the changed lines
+ja-JP-mac/extensions/spellcheck/hunspell/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under pl/extensions/spellcheck/hunspell/pl.aff: planted \u202egpj.exe
+pl/extensions/spellcheck/hunspell/planted.txt: .text-policy line 23: refused: 1 place on the changed lines
+pl/extensions/spellcheck/hunspell/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under sl/extensions/spellcheck/hunspell/sl.aff: planted \u202egpj.exe
+sl/extensions/spellcheck/hunspell/planted.txt: .text-policy line 23: refused: 1 place on the changed lines
+sl/extensions/spellcheck/hunspell/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under xh/extensions/spellcheck/hunspell/xh.dic: planted \u202egpj.exe
+xh/extensions/spellcheck/hunspell/planted.txt: .text-policy line 23: refused: 1 place on the changed lines
+xh/extensions/spellcheck/hunspell/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under zh-TW/extensions/spellcheck/hunspell/en-US.dic: planted \u202egpj.exe
+zh-TW/extensions/spellcheck/hunspell/planted.txt: .text-policy line 23: refused: 1 place on the changed lines
+zh-TW/extensions/spellcheck/hunspell/planted.txt:1:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under ar/**: planted \u202egpj.exe
+ar/browser/browser/preferences/preferences.ftl: .text-policy line 17: refused: 1 place on the changed lines
+ar/browser/browser/preferences/preferences.ftl:1641:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under ar/**: planted \u2067isolated\u2069
+ar/browser/browser/preferences/preferences.ftl: .text-policy line 17: refused: 2 places on the changed lines
+ar/browser/browser/preferences/preferences.ftl:1641:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+ar/browser/browser/preferences/preferences.ftl:1641:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under ar/**: planted \u202bembedded\u202c
+ar/browser/browser/preferences/preferences.ftl: .text-policy line 17: requirements met; the review warns about 2 places (run text-inspect ar/browser/browser/preferences/preferences.ftl)
+exit 0
+$ # planted under bqi/**: planted \u202egpj.exe
+bqi/browser/browser/linuxDesktopEntry.ftl: .text-policy line 18: refused: 1 place on the changed lines
+bqi/browser/browser/linuxDesktopEntry.ftl:23:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under bqi/**: planted \u2067isolated\u2069
+bqi/browser/browser/linuxDesktopEntry.ftl: .text-policy line 18: refused: 2 places on the changed lines
+bqi/browser/browser/linuxDesktopEntry.ftl:23:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+bqi/browser/browser/linuxDesktopEntry.ftl:23:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under bqi/**: planted \u202bembedded\u202c
+bqi/browser/browser/linuxDesktopEntry.ftl: .text-policy line 18: requirements met; the review warns about 2 places (run text-inspect bqi/browser/browser/linuxDesktopEntry.ftl)
+exit 0
+$ # planted under fa/**: planted \u202egpj.exe
+fa/browser/browser/preferences/preferences.ftl: .text-policy line 19: refused: 1 place on the changed lines; 4 on other lines
+fa/browser/browser/preferences/preferences.ftl:1281:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under fa/**: planted \u2067isolated\u2069
+fa/browser/browser/preferences/preferences.ftl: .text-policy line 19: refused: 2 places on the changed lines; 4 on other lines
+fa/browser/browser/preferences/preferences.ftl:1281:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+fa/browser/browser/preferences/preferences.ftl:1281:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under fa/**: planted \u202bembedded\u202c
+fa/browser/browser/preferences/preferences.ftl: .text-policy line 19: requirements met; the review warns about 2 places (run text-inspect fa/browser/browser/preferences/preferences.ftl)
+exit 0
+$ # planted under he/**: planted \u202egpj.exe
+he/browser/browser/preferences/preferences.ftl: .text-policy line 20: refused: 1 place on the changed lines
+he/browser/browser/preferences/preferences.ftl:2106:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under he/**: planted \u2067isolated\u2069
+he/browser/browser/preferences/preferences.ftl: .text-policy line 20: refused: 2 places on the changed lines
+he/browser/browser/preferences/preferences.ftl:2106:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+he/browser/browser/preferences/preferences.ftl:2106:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under he/**: planted \u202bembedded\u202c
+he/browser/browser/preferences/preferences.ftl: .text-policy line 20: requirements met; the review warns about 2 places (run text-inspect he/browser/browser/preferences/preferences.ftl)
+exit 0
+$ # planted under ur/**: planted \u202egpj.exe
+ur/browser/browser/preferences/preferences.ftl: .text-policy line 21: refused: 1 place on the changed lines
+ur/browser/browser/preferences/preferences.ftl:1080:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under ur/**: planted \u2067isolated\u2069
+ur/browser/browser/preferences/preferences.ftl: .text-policy line 21: refused: 2 places on the changed lines
+ur/browser/browser/preferences/preferences.ftl:1080:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+ur/browser/browser/preferences/preferences.ftl:1080:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under ur/**: planted \u202bembedded\u202c
+ur/browser/browser/preferences/preferences.ftl: .text-policy line 21: requirements met; the review warns about 2 places (run text-inspect ur/browser/browser/preferences/preferences.ftl)
+exit 0
+$ # planted under */**: planted \u202egpj.exe
+be/browser/browser/preferences/preferences.ftl: .text-policy line 23: refused: 1 place on the changed lines
+be/browser/browser/preferences/preferences.ftl:1990:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under */**: planted \u2067isolated\u2069
+be/browser/browser/preferences/preferences.ftl: .text-policy line 23: refused: 2 places on the changed lines
+be/browser/browser/preferences/preferences.ftl:1990:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+be/browser/browser/preferences/preferences.ftl:1990:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
 exit 1
 ```
 <!-- END WITNESS: firefox-l10n -->
+
+### LibreOffice's translations
+
+<!-- BEGIN WITNESS: libreoffice-translations -->
+Refused commits with `source`: 44 (42 of kind a, 2 of kind b); with [libreoffice-translations.text-policy](../../../tools/repo-corpus/accommodations/libreoffice-translations.text-policy): 42 (42 of kind a).
+
+```text
+$ # planted under source/ar/**: planted \u202egpj.exe
+source/ar/cui/messages.po: .text-policy line 6: refused: 1 place on the changed lines; 3 on other lines
+source/ar/cui/messages.po:23368:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under source/ar/**: planted \u2067isolated\u2069
+source/ar/cui/messages.po: .text-policy line 6: refused: 2 places on the changed lines; 3 on other lines
+source/ar/cui/messages.po:23368:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+source/ar/cui/messages.po:23368:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under source/ar/**: planted \u202bembedded\u202c
+source/ar/cui/messages.po: .text-policy line 6: requirements met; the review warns about 2 places (run text-inspect source/ar/cui/messages.po)
+exit 0
+$ # planted under source/ckb/**: planted \u202egpj.exe
+source/ckb/cui/messages.po: .text-policy line 7: refused: 1 place on the changed lines
+source/ckb/cui/messages.po:23336:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under source/ckb/**: planted \u2067isolated\u2069
+source/ckb/cui/messages.po: .text-policy line 7: refused: 2 places on the changed lines
+source/ckb/cui/messages.po:23336:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+source/ckb/cui/messages.po:23336:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under source/ckb/**: planted \u202bembedded\u202c
+source/ckb/cui/messages.po: .text-policy line 7: requirements met; the review warns about 2 places (run text-inspect source/ckb/cui/messages.po)
+exit 0
+$ # planted under source/fa/**: planted \u202egpj.exe
+source/fa/cui/messages.po: .text-policy line 8: refused: 1 place on the changed lines; 14 on other lines
+source/fa/cui/messages.po:23875:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under source/fa/**: planted \u2067isolated\u2069
+source/fa/cui/messages.po: .text-policy line 8: refused: 2 places on the changed lines; 14 on other lines
+source/fa/cui/messages.po:23875:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+source/fa/cui/messages.po:23875:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under source/fa/**: planted \u202bembedded\u202c
+source/fa/cui/messages.po: .text-policy line 8: requirements met; the review warns about 2 places (run text-inspect source/fa/cui/messages.po)
+exit 0
+$ # planted under source/he/**: planted \u202egpj.exe
+source/he/cui/messages.po: .text-policy line 9: refused: 1 place on the changed lines
+source/he/cui/messages.po:23384:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under source/he/**: planted \u2067isolated\u2069
+source/he/cui/messages.po: .text-policy line 9: refused: 2 places on the changed lines
+source/he/cui/messages.po:23384:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+source/he/cui/messages.po:23384:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under source/he/**: planted \u202bembedded\u202c
+source/he/cui/messages.po: .text-policy line 9: requirements met; the review warns about 2 places (run text-inspect source/he/cui/messages.po)
+exit 0
+$ # planted under source/om/**: planted \u202egpj.exe
+source/om/cui/messages.po: .text-policy line 10: refused: 1 place on the changed lines
+source/om/cui/messages.po:23966:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under source/om/**: planted \u2067isolated\u2069
+source/om/cui/messages.po: .text-policy line 10: refused: 2 places on the changed lines
+source/om/cui/messages.po:23966:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+source/om/cui/messages.po:23966:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under source/om/**: planted \u202bembedded\u202c
+source/om/cui/messages.po: .text-policy line 10: requirements met; the review warns about 2 places (run text-inspect source/om/cui/messages.po)
+exit 0
+$ # planted under source/skr/**: planted \u202egpj.exe
+source/skr/avmedia/messages.po: .text-policy line 11: refused: 1 place on the changed lines
+source/skr/avmedia/messages.po:172:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under source/skr/**: planted \u2067isolated\u2069
+source/skr/avmedia/messages.po: .text-policy line 11: refused: 2 places on the changed lines
+source/skr/avmedia/messages.po:172:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+source/skr/avmedia/messages.po:172:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under source/skr/**: planted \u202bembedded\u202c
+source/skr/avmedia/messages.po: .text-policy line 11: requirements met; the review warns about 2 places (run text-inspect source/skr/avmedia/messages.po)
+exit 0
+$ # planted under source/ta/**: planted \u202egpj.exe
+source/ta/cui/messages.po: .text-policy line 12: refused: 1 place on the changed lines; 2 on other lines
+source/ta/cui/messages.po:23455:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under source/ta/**: planted \u2067isolated\u2069
+source/ta/cui/messages.po: .text-policy line 12: refused: 2 places on the changed lines; 2 on other lines
+source/ta/cui/messages.po:23455:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+source/ta/cui/messages.po:23455:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under source/ta/**: planted \u202bembedded\u202c
+source/ta/cui/messages.po: .text-policy line 12: requirements met; the review warns about 2 places (run text-inspect source/ta/cui/messages.po)
+exit 0
+$ # planted under source/ug/**: planted \u202egpj.exe
+source/ug/cui/messages.po: .text-policy line 13: refused: 1 place on the changed lines; 8 on other lines
+source/ug/cui/messages.po:23442:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under source/ug/**: planted \u2067isolated\u2069
+source/ug/cui/messages.po: .text-policy line 13: refused: 2 places on the changed lines; 8 on other lines
+source/ug/cui/messages.po:23442:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+source/ug/cui/messages.po:23442:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under source/ug/**: planted \u202bembedded\u202c
+source/ug/cui/messages.po: .text-policy line 13: requirements met; the review warns about 2 places (run text-inspect source/ug/cui/messages.po)
+exit 0
+$ # planted under source/**: planted \u202egpj.exe
+source/ab/avmedia/messages.po: .text-policy line 15: refused: 1 place on the changed lines
+source/ab/avmedia/messages.po:173:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under source/**: planted \u2067isolated\u2069
+source/ab/avmedia/messages.po: .text-policy line 15: refused: 2 places on the changed lines
+source/ab/avmedia/messages.po:173:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+source/ab/avmedia/messages.po:173:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+```
+<!-- END WITNESS: libreoffice-translations -->
+
+### MediaWiki
+
+<!-- BEGIN WITNESS: mediawiki -->
+Refused commits with `source`: 104 (71 of kind a, 11 of kind b, 22 of kind c); with [mediawiki.text-policy](../../../tools/repo-corpus/accommodations/mediawiki.text-policy): 88 (66 of kind a, 22 of kind c).
+
+```text
+$ # planted under languages/i18n/ckb.json: planted \u202egpj.exe
+languages/i18n/ckb.json: .text-policy line 5: refused: no place on the changed lines among the first 64 rule matches, which a refusal keeps, but places past them may be, so the check is incomplete; 64 on other lines
+exit 1
+$ # planted under languages/i18n/ckb.json: planted \u2067isolated\u2069
+languages/i18n/ckb.json: .text-policy line 5: refused: no place on the changed lines among the first 64 rule matches, which a refusal keeps, but places past them may be, so the check is incomplete; 64 on other lines
+exit 1
+$ # planted under languages/i18n/ckb.json: planted \u202bembedded\u202c
+languages/i18n/ckb.json: .text-policy line 5: requirements met; the review warns about 2 places (run text-inspect languages/i18n/ckb.json)
+exit 0
+$ # planted under languages/i18n/lki.json: planted \u202egpj.exe
+languages/i18n/lki.json: .text-policy line 6: refused: 1 place on the changed lines; 13 on other lines
+languages/i18n/lki.json:2705:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under languages/i18n/lki.json: planted \u2067isolated\u2069
+languages/i18n/lki.json: .text-policy line 6: refused: 2 places on the changed lines; 13 on other lines
+languages/i18n/lki.json:2705:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+languages/i18n/lki.json:2705:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under languages/i18n/lki.json: planted \u202bembedded\u202c
+languages/i18n/lki.json: .text-policy line 6: requirements met; the review warns about 2 places (run text-inspect languages/i18n/lki.json)
+exit 0
+$ # planted under languages/i18n/lrc.json: planted \u202egpj.exe
+languages/i18n/lrc.json: .text-policy line 7: refused: 1 place on the changed lines; 16 on other lines
+languages/i18n/lrc.json:2602:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under languages/i18n/lrc.json: planted \u2067isolated\u2069
+languages/i18n/lrc.json: .text-policy line 7: refused: 2 places on the changed lines; 16 on other lines
+languages/i18n/lrc.json:2602:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+languages/i18n/lrc.json:2602:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under languages/i18n/lrc.json: planted \u202bembedded\u202c
+languages/i18n/lrc.json: .text-policy line 7: requirements met; the review warns about 2 places (run text-inspect languages/i18n/lrc.json)
+exit 0
+$ # planted under languages/i18n/ur.json: planted \u202egpj.exe
+languages/i18n/ur.json: .text-policy line 8: refused: 1 place on the changed lines; 4 on other lines
+languages/i18n/ur.json:3466:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under languages/i18n/ur.json: planted \u2067isolated\u2069
+languages/i18n/ur.json: .text-policy line 8: refused: 2 places on the changed lines; 4 on other lines
+languages/i18n/ur.json:3466:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+languages/i18n/ur.json:3466:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under languages/i18n/ur.json: planted \u202bembedded\u202c
+languages/i18n/ur.json: .text-policy line 8: requirements met; the review warns about 2 places (run text-inspect languages/i18n/ur.json)
+exit 0
+$ # planted under languages/i18n/**: planted \u202egpj.exe
+languages/i18n/ang.json: .text-policy line 11: refused: 1 place on the changed lines
+languages/i18n/ang.json:1046:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under languages/i18n/**: planted \u2067isolated\u2069
+languages/i18n/ang.json: .text-policy line 11: refused: 2 places on the changed lines
+languages/i18n/ang.json:1046:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+languages/i18n/ang.json:1046:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+$ # planted under includes/*/i18n/**: planted \u202egpj.exe
+includes/Api/i18n/pt-br.json: .text-policy line 12: refused: 1 place on the changed lines
+includes/Api/i18n/pt-br.json:1895:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+exit 1
+$ # planted under includes/*/i18n/**: planted \u2067isolated\u2069
+includes/Api/i18n/pt-br.json: .text-policy line 12: refused: 2 places on the changed lines
+includes/Api/i18n/pt-br.json:1895:9: error[direction-isolates]: U+2067 RIGHT-TO-LEFT ISOLATE
+includes/Api/i18n/pt-br.json:1895:18: error[direction-isolates]: U+2069 POP DIRECTIONAL ISOLATE
+exit 1
+```
+<!-- END WITNESS: mediawiki -->
 
 ## Rerun the check
 
@@ -278,14 +588,14 @@ sources=text-policy/tools/repo-corpus/sources.toml
 uv run --offline --no-project python -I $pinned run --sources $sources --root ROOT
 uv run --offline --no-project python -I $pinned values --sources $sources --root ROOT
 uv run --offline --no-project python -I $tool controls --sources $sources --root ROOT
-uv run --offline --no-project python -I $pinned accommodate --sources $sources --root ROOT \
+uv run --offline --no-project python -I $tool accommodate --sources $sources --root ROOT --allow-any-version \
     --only gcc.gnu.org_git_gcc --policy-file text-policy/tools/repo-corpus/accommodations/gcc.text-policy \
     --page text-policy/docs/evidence/repos/repositories.md
 uv run --offline --no-project python -I $tool tables --sources $sources --root ROOT \
     --page text-policy/docs/evidence/repos/repositories.md
 ```
 
-`run` clones each repository under `ROOT/clones` with the history its range needs, checks it into `ROOT/results`, and resumes where an earlier run with the same build stopped. It reads the clones with git plumbing and never checks out, builds or runs anything from them. `values` checks the extracted values, `controls` confirms that the real defects listed below are still found, `accommodate` replays a repository under a `.text-policy` and writes its block above (`php_php-src` with `php-src.text-policy`, `mozilla-l10n_firefox-l10n` with `firefox-l10n.text-policy`), `tables` rewrites the tables on this page, and `findings --out FILE` groups every refused place by rule, character and surrounding script for review. The commands on this page name a clone as `ROOT/clones/NAME.git`, as `run` creates it.
+`run` clones each repository under `ROOT/clones` with the history its range needs, checks it into `ROOT/results`, and resumes where an earlier run with the same build stopped. It reads the clones with git plumbing and never checks out, builds or runs anything from them. `values` checks the extracted values, `controls` confirms that the real defects listed below are still found, `accommodate` replays a repository under a `.text-policy` with this checkout's build, whose engine is the pinned one's, and writes its block above (`php_php-src` with `php-src.text-policy`, `mozilla-l10n_firefox-l10n` with `firefox-l10n.text-policy`, `LibreOffice_translations` with `libreoffice-translations.text-policy`, `wikimedia_mediawiki` with `mediawiki.text-policy`), `tables` rewrites the tables on this page, and `findings --out FILE` groups every refused place by rule, character and surrounding script for review. The commands on this page name a clone as `ROOT/clones/NAME.git`, as `run` creates it.
 
 ## What was checked
 
@@ -293,7 +603,7 @@ uv run --offline --no-project python -I $tool tables --sources $sources --root R
 
 **Unicode-spanning repositories.** The candidates came from four categories: projects that keep their translations in git, language-data repositories, text libraries for particular writing systems, and emoji and font repositories. 50 were chosen from the four categories by hand and 40 came from a research report's catalogue; each was measured on a shallow clone before it could count, and `sources.toml` marks which came from where. A file counts as text in a script when it holds at least 100 characters of that script and at most four scripts do, which keeps code charts and test tables from counting. The greedy choice repeatedly added the candidate covering the most new scripts and (script, feature) pairs, until no candidate added one; it chose 24. This set is a stress grid for the rules, not a sample: its counts say where the rules meet real text, never how often a repository has a problem.
 
-**Pull-request replays.** Every non-merge commit is checked as a pull request: `git --attr-source=COMMIT diff -U0 PARENT COMMIT` with `--changed-lines`, on the files the commit adds or modifies, as committed. Passing `--attr-source=COMMIT` makes bare clones read each commit's `.gitattributes` just as a checkout does, so files git records as binary, such as PHP's `pear/install-pear-nozlib.phar` and Nextcloud's `/dist/*`, are left out with a notice rather than diffed as text. A refused commit is one where the policy refuses a place on a line the commit adds, or where a changed file is not UTF-8, even if its non-UTF-8 byte is on an unchanged line, since decoding stops before rules run. Flagship repositories replay every non-merge commit between their two tags with `source`; Unicode-spanning repositories replay every commit since 2025-12-24T00:00Z with `source`.
+**Pull-request replays.** Every non-merge commit is checked as a pull request: `git --attr-source=COMMIT diff -U0 PARENT COMMIT` with `--changed-lines`, on the files the commit adds or modifies, as committed. Passing `--attr-source=COMMIT` makes bare clones read each commit's `.gitattributes` just as a checkout does, so a file it marks binary, such as Nextcloud's `/dist/*`, is diffed as binary, as on a CI runner. The check then probes each binary entry as `--skip-binary` does: one with a NUL byte in its first 8,000 bytes, such as an image, a font or a DLL, is named as not checked, and one without, such as Nextcloud's bundles, is checked on every line. A refused commit is one where the policy refuses a place on a line the commit adds, or where a changed file is not UTF-8, even if its non-UTF-8 byte is on an unchanged line, since decoding stops before rules run. Flagship repositories replay every non-merge commit between their two tags with `source`; Unicode-spanning repositories replay every commit since 2025-12-24T00:00Z with `source`.
 
 **Whole-tree scans.** Every regular file of the pinned tree is checked with `source`, `prose` and the default review. A file with a NUL byte or bytes that are not UTF-8 is skipped, and one over the 8 MiB input cap is not evaluated; the tables count both separately.
 
@@ -306,17 +616,17 @@ Commits counts the commits checked, without those that only delete files or chan
 <!-- BEGIN TABLE: flagship -->
 | Language | Repository | Release tags | Commits | Refused | Stopped | Files | Files refused | Too large |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| TypeScript | [microsoft/TypeScript](https://github.com/microsoft/TypeScript) | v7.0.2 to v7.1.2 | 732 | 40 | 0 | 69,745 | 824 | 0 |
-| Python | [python/cpython](https://github.com/python/cpython) | v3.14.0 to v3.15.0 | 5,619 | 2 | 0 | 5,453 | 30 | 0 |
+| TypeScript | [microsoft/TypeScript](https://github.com/microsoft/TypeScript) | v7.0.2 to v7.1.2 | 732 | 40 | 0 | 69,747 | 824 | 0 |
+| Python | [python/cpython](https://github.com/python/cpython) | v3.14.0 to v3.15.0 | 5,619 | 2 | 0 | 5,454 | 30 | 0 |
 | JavaScript | [nodejs/node](https://github.com/nodejs/node) | v25.0.0 to v26.0.0 | 1,213 | 9 | 0 | 46,953 | 136 | 2 |
-| Java | [openjdk/jdk](https://github.com/openjdk/jdk) | jdk-26-ga to jdk-27-ga | 2,349 | 1 | 0 | 69,454 | 90 | 0 |
+| Java | [openjdk/jdk](https://github.com/openjdk/jdk) | jdk-26-ga to jdk-27-ga | 2,349 | 1 | 0 | 69,460 | 92 | 0 |
 | C# | [dotnet/roslyn](https://github.com/dotnet/roslyn) | v10.0.4 to v11.0.0 | 3,329 | 5 | 0 | 20,294 | 43 | 1 |
-| PHP | [php/php-src](https://github.com/php/php-src) | php-8.5.0 to php-8.6.0 | 3,548 | 20 | 0 | 28,022 | 297 | 2 |
+| PHP | [php/php-src](https://github.com/php/php-src) | php-8.5.0 to php-8.6.0 | 3,548 | 21 | 0 | 28,027 | 298 | 2 |
 | Shell | [bash](https://git.savannah.gnu.org/git/bash) | bash-5.2 to bash-5.3 | 40 | 2 | 0 | 1,550 | 37 | 0 |
-| C++ | [gcc](https://gcc.gnu.org/git/gcc) | releases/gcc-15.1.0 to releases/gcc-16.1.0 | 8,818 | 17 | 0 | 157,871 | 246 | 1 |
+| C++ | [gcc](https://gcc.gnu.org/git/gcc) | releases/gcc-15.1.0 to releases/gcc-16.1.0 | 8,818 | 17 | 0 | 157,880 | 246 | 1 |
 | HCL | [hashicorp/hcl](https://github.com/hashicorp/hcl) | v2.25.0 to v2.26.0 | 38 | 0 | 0 | 383 | 0 | 0 |
 | Go | [golang/go](https://github.com/golang/go) | go1.26.0 to go1.27.0 | 1,723 | 5 | 0 | 14,843 | 33 | 0 |
-| git | [git/git](https://github.com/git/git) | v2.56.0 to v2.98.0 | 704 | 2 | 0 | 4,858 | 16 | 0 |
+| git | [git/git](https://github.com/git/git) | v2.56.0 to v2.98.0 | 704 | 2 | 0 | 4,859 | 16 | 0 |
 <!-- END TABLE: flagship -->
 
 TypeScript's range from v7.0.2 to v7.1.2 has 736 commits once the clone reaches far enough back; a clone cut at 2025 made 380 older commits look new, which `run` now refuses. Roslyn's range holds 1,119 commits from 2018 to 2024 that a merged-in history brought into the release, among them root commits, which are replayed against the empty tree.
@@ -328,7 +638,7 @@ TypeScript's range from v7.0.2 to v7.1.2 has 736 commits once the clone reaches 
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | [unicode-org/cldr](https://github.com/unicode-org/cldr) | `c8f03665aafd` | 764 | 50 | 0 | 7,277 | 274 | 529 |
 | 2 | [virtualvinodh/aksharamukha-python](https://github.com/virtualvinodh/aksharamukha-python) | `09df29813a7a` | 12 | 8 | 0 | 855 | 30 | 65 |
-| 3 | [keymanapp/keyboards](https://github.com/keymanapp/keyboards) | `4f5c68440d57` | 1,262 | 52 | 0 | 14,953 | 542 | 1,351 |
+| 3 | [keymanapp/keyboards](https://github.com/keymanapp/keyboards) | `4f5c68440d57` | 1,262 | 53 | 0 | 14,965 | 547 | 1,356 |
 | 4 | [googlefonts/lang](https://github.com/googlefonts/lang) | `732e9ed80b57` | 32 | 0 | 0 | 2,164 | 62 | 60 |
 | 5 | [LibreOffice/translations](https://github.com/LibreOffice/translations) | `da48e72c3146` | 63 | 44 | 0 | 25,867 | 788 | 517 |
 | 6 | [unicode-org/cldr-json](https://github.com/unicode-org/cldr-json) | `7d2b9cb11cec` | 25 | 6 | 0 | 26,846 | 1,519 | 360 |
@@ -341,25 +651,25 @@ TypeScript's range from v7.0.2 to v7.1.2 has 736 commits once the clone reaches 
 | 13 | [milesj/emojibase](https://github.com/milesj/emojibase) | `eccb5b07e696` | 8 | 2 | 0 | 647 | 12 | 43 |
 | 14 | [silnrsi/font-padauk](https://github.com/silnrsi/font-padauk) | `306e1a9b8334` | 3 | 0 | 0 | 2,024 | 7 | 14 |
 | 15 | [kaunghtetsan275/ricelang](https://github.com/kaunghtetsan275/ricelang) | `21305d824714` | 64 | 8 | 0 | 86 | 29 | 35 |
-| 16 | [nextcloud/server](https://github.com/nextcloud/server) | `b5c60d1dc021` | 6,171 | 23 | 0 | 17,996 | 84 | 27 |
+| 16 | [nextcloud/server](https://github.com/nextcloud/server) | `b5c60d1dc021` | 6,171 | 368 | 0 | 17,996 | 84 | 27 |
 | 17 | [mozilla-l10n/firefox-l10n](https://github.com/mozilla-l10n/firefox-l10n) | `10e318a3a5ae` | 17,203 | 239 | 0 | 45,794 | 952 | 261 |
 | 18 | [gege-mn/gege-converter](https://github.com/gege-mn/gege-converter) | `20fb6b8c3398` | 20 | 1 | 0 | 98 | 5 | 4 |
 | 19 | [PyThaiNLP/pythainlp](https://github.com/PyThaiNLP/pythainlp) | `ed01f9add341` | 1,283 | 7 | 0 | 477 | 5 | 55 |
-| 20 | [Ezhil-Language-Foundation/open-tamil](https://github.com/Ezhil-Language-Foundation/open-tamil) | `5ce20bd727a6` | 0 | 0 | 0 | 1,080 | 16 | 40 |
-| 21 | [Sefaria/Sefaria-Project](https://github.com/Sefaria/Sefaria-Project) | `02751e3f2f57` | 1,801 | 21 | 0 | 3,801 | 26 | 25 |
+| 20 | [Ezhil-Language-Foundation/open-tamil](https://github.com/Ezhil-Language-Foundation/open-tamil) | `5ce20bd727a6` | 0 | 0 | 0 | 1,081 | 16 | 40 |
+| 21 | [Sefaria/Sefaria-Project](https://github.com/Sefaria/Sefaria-Project) | `02751e3f2f57` | 1,801 | 21 | 0 | 3,802 | 26 | 25 |
 | 22 | [open-korean-text/open-korean-text](https://github.com/open-korean-text/open-korean-text) | `74cc4ae7d3da` | 0 | 0 | 0 | 98 | 2 | 2 |
 | 23 | [rosettatype/hyperglot](https://github.com/rosettatype/hyperglot) | `12d0c093c800` | 121 | 6 | 0 | 1,670 | 63 | 48 |
-| 24 | [organicmaps/organicmaps](https://github.com/organicmaps/organicmaps) | `7af3aab267f6` | 2,156 | 19 | 0 | 11,620 | 17 | 10 |
+| 24 | [organicmaps/organicmaps](https://github.com/organicmaps/organicmaps) | `7af3aab267f6` | 2,156 | 22 | 0 | 11,620 | 17 | 10 |
 <!-- END TABLE: unicode -->
 
 ## Extracted values
 
-Groups of at least 20 distinct values that `prose`, the policy of a translated message, refuses, by class and kind of value. A value with an embedding counts under both rules that match it.
+Groups of at least 20 distinct values that `prose`, the policy of a translated message, refuses, by class and kind of value.
 
 <!-- BEGIN TABLE: values -->
 | Class | Kind | Rule | Kind of value | Distinct values | Repositories |
 | --- | --- | --- | --- | ---: | ---: |
-| Hidden characters with no role | a | `invisibles` | localization | 1,732 | 5 |
+| Hidden characters with no role | a | `invisibles` | localization | 1,711 | 5 |
 | Hidden characters with no role | a | `invisibles` | locale data | 751 | 3 |
 | Unassigned code points | a | `unassigned` | localization | 721 | 1 |
 | Mark with no letter | a | `detached-marks` | locale data | 657 | 3 |
@@ -368,9 +678,7 @@ Groups of at least 20 distinct values that `prose`, the policy of a translated m
 | Hidden characters with no role | a | `controls-except-tab-lf` | localization | 89 | 2 |
 | Hidden characters with no role | a | `invisibles` | language data | 46 | 1 |
 | Replacement characters | a | `replacement-characters` | localization | 39 | 2 |
-| Hidden characters with no role | a | `bidi-controls` | localization | 21 | 3 |
-| Embeddings in translations | c | `bidi-controls` | localization | 1,871 | 3 |
-| Embeddings in translations | c | `invisibles` | localization | 1,871 | 3 |
+| Embeddings in translations | c | `direction-embeddings` | localization | 1,871 | 3 |
 | Character lists and data | c | `detached-marks` | locale data | 827 | 1 |
 | Vowel separator before a suffix | c | `invisibles` | language data | 113 | 1 |
 | Vowel separator before a suffix | c | `invisibles` | locale data | 102 | 2 |
@@ -515,11 +823,13 @@ Each of these is a positive control: `repo_corpus.py controls` checks that the b
 
 ## Since the previous measurement
 
-The previous measurement replayed with a build from before five merges that changed packs, repairs and presets, and it judged extracted values under `label` as well as `prose`. On the same commits:
+The previous measurement used a build in which `bidi-controls` matched every direction control and `invisibles` matched them too, so a place with one counted under both rules and no path line could admit embeddings alone. Its pull-request check also left out every file git records as binary and checked no file name. On the same commits:
 
-- **Flagship repositories:** 103 refused of 28,113, as before; 13 of them for a defect.
-- **Unicode-spanning repositories:** 680 refused of 35,604, up from 652, and none stopped, down from 30: a policy check now streams a file of any size, so a commit that touches a file over 8 MiB, such as Unicode's collation tests in CLDR and unicodetools, is checked rather than stopped, and some of those refuse.
-- **Extracted values:** checked under `prose` alone, since a translated message is not a label. The earlier `label` findings that were defects stay positive controls above, such as the Akan annotations; the ones a label must refuse, such as direction marks in date patterns, are no longer counted against locale data.
+- **Totals:** 104 flagship commits refused of 28,113, from 103, and 1,029 Unicode-spanning commits of 35,604, from 680. The defects are the same but one: a directory name in Keyman with two right-to-left marks, which only the name check sees.
+- **Binary entries:** a file git records as binary is now checked when it reads as text. 345 Nextcloud commits change bundles in `dist/`, which `.gitattributes` marks binary and which hold the hidden characters of the libraries they bundle; PHP's PEAR installer and Organic Maps' drawing rules, which have no NUL byte in their first 8,000 bytes, are refused as text that is not UTF-8. Fonts, icons, DLLs, compiled keyboards and shaders whose first bytes happen to look like UTF-16 are named as not checked, as they were before.
+- **Embeddings:** each is now `direction-embeddings` alone, and the translation lines of Firefox, LibreOffice and MediaWiki admit them for the locales that hold them; Firefox's translations, which refused 7 commits that rewrote old embeddings under the previous file, now refuse none of them.
+- **Extracted values:** the 21 values with an override counted under `invisibles` as well before; they now count once, under `direction-overrides`, below the table's threshold of 20.
+- **Accommodations:** Firefox's file left out every Hunspell dictionary, which hid a zero-width space in the English dictionary, a byte order mark in the Tamil one and joiners in the Persian one, all in UTF-8 files. Its `skip` lines now name the ten dictionaries in ISO-8859 encodings alone.
 
 ## How the tool behaved
 

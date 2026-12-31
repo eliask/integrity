@@ -243,11 +243,11 @@ Each table gives samples and samples per thousand for each outcome and rule, the
 | repaired by `non-nfc` | 7 | 1.2 |
 | repaired by `paste-debris` | 4 | 0.7 |
 | refused by `ideographic-space` | 144 | 24 |
-| refused by `invisibles` | 4 | 0.7 |
+| refused by `invisibles` | 3 | 0.5 |
 | refused by `nonstandard-separators` | 3 | 0.5 |
 | refused by `replacement-characters` | 2 | 0.3 |
-| refused by `bidi-controls` | 1 | 0.2 |
 | refused by `detached-marks` | 1 | 0.2 |
+| refused by `direction-embeddings` | 1 | 0.2 |
 
 | Disposition | Samples | Kind | Count |
 | --- | --- | --- | ---: |

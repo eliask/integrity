@@ -633,7 +633,7 @@ const _: () = {
     // Keep generator kill bit assignments locked to `RuleId::ALL`.
     assert!(RuleId::TAG_PAYLOADS.index() == 0);
     assert!(RuleId::EMOJI.index() == 1);
-    assert!(RuleId::BIDI_CONTROLS.index() == 2);
+    assert!(RuleId::DIRECTION_OVERRIDES.index() == 2);
     assert!(RuleId::DIRECTION_MARKS.index() == 3);
     assert!(RuleId::INVISIBLES.index() == 4);
     assert!(RuleId::CONTROLS.index() == 5);
@@ -666,9 +666,11 @@ const _: () = {
     assert!(RuleId::REPLACEMENT_CHARACTERS.index() == 32);
     assert!(RuleId::APOSTROPHE_VARIANTS.index() == 33);
     assert!(RuleId::IDEOGRAPHIC_SPACE.index() == 34);
-    assert!(KILL_REVIEW_MODE_BIT == 35);
-    assert!(KILL_RESTRICTED_MARKS_BIT == 36);
-    assert!(KILL_MIXED_SCRIPT_BIT == 37);
+    assert!(RuleId::DIRECTION_ISOLATES.index() == 35);
+    assert!(RuleId::DIRECTION_EMBEDDINGS.index() == 36);
+    assert!(KILL_REVIEW_MODE_BIT == 37);
+    assert!(KILL_RESTRICTED_MARKS_BIT == 38);
+    assert!(KILL_MIXED_SCRIPT_BIT == 39);
 };
 
 #[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
@@ -5597,7 +5599,9 @@ mod tests {
             ideographic_space: true,
             line_breaks: true,
             invisibles: true,
-            bidi_controls: true,
+            direction_overrides: true,
+            direction_isolates: true,
+            direction_embeddings: true,
             direction_marks: true,
             soft_hyphens: true,
             word_joiners: true,

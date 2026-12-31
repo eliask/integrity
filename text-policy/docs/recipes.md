@@ -39,8 +39,9 @@ echo "text-inspect: checked $checked staged files; $failed did not pass"
 A refused commit shows the file, line and column:
 
 ```text
-trojan.rs: source: refused: 1 place (rule matches: bidi-controls 1; invisibles 1)
-trojan.rs:1:11: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE
+trojan.rs: source: refused: 1 place
+  Review of the original input: 1 warning (run text-inspect trojan.rs).
+trojan.rs:1:11: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
   to preview a cleaning: text-inspect clean --policy source --remove direction-controls trojan.rs
 text-inspect: checked 2 staged files; 1 did not pass
 ```
@@ -96,7 +97,15 @@ echo "locales/** $(text-inspect --print-policy-string --policy source --permit d
 
 Use it for directories of translation catalogues and locale formatting data that a reader of the language reviews, such as `locales/`, `po/` or CLDR's `common/main/`. Don't use it for code or configuration, and don't choose the directories by the characters they contain, a file extension or a guessed language: a direction mark that nobody reviewed is exactly what the default refuses. The review still warns about a direction mark between two letters or digits, where it can make `photo.png` followed by U+200F and `x.exe` read as another name. [Direction marks](policies.md#direction-marks) · [The Unicode Standard 18.0, section 23.2, Layout Controls](https://www.unicode.org/versions/Unicode18.0.0/core-spec/chapter-23/)
 
-Older catalogues also wrap a placeholder in an embedding, U+202A LEFT-TO-RIGHT EMBEDDING to U+202C POP DIRECTIONAL FORMATTING, as LibreOffice's Hebrew messages do. The Unicode Bidirectional Algorithm encourages isolates instead of embeddings in new documents, and no catalogue measured uses isolates, so the line keeps refusing both: a catalogue whose old lines hold embeddings passes, since the pull-request check reports only the lines a change adds, and a line that adds one is refused. A program shows a translated message with its placeholders isolated when it formats it, as Fluent does. [UAX #9, section 2](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters) · [Repository results](evidence/repos/repositories.md)
+Older catalogues also wrap a placeholder in an embedding, U+202A LEFT-TO-RIGHT EMBEDDING or U+202B RIGHT-TO-LEFT EMBEDDING to U+202C POP DIRECTIONAL FORMATTING, as LibreOffice's Hebrew and Kurdish messages and Firefox's Arabic and Persian ones do. New translations need neither embeddings nor isolates: a mark beside the placeholder sets its direction, and a program that formats a message isolates its placeholders, as Fluent does. So the line above keeps refusing both, and a repository whose old catalogues hold embeddings gives those locales a line of their own, above the general one, that also permits `direction-embeddings`: rewriting an old message then passes, while an override or an isolate is still refused. The first line that matches decides:
+
+```sh
+policy=$(text-inspect --print-policy-string --policy source --permit direction-marks \
+  --permit soft-hyphens --permit word-joiners --permit direction-embeddings)
+sed -i "1a locales/ar/** $policy" .text-policy
+```
+
+[Bidirectional controls](policies.md#bidirectional-controls) · [UAX #9, section 2](https://www.unicode.org/reports/tr9/tr9-52.html#Directional_Formatting_Characters) · [Repository results](evidence/repos/repositories.md#embeddings-in-translations-c)
 
 ## Check files before each commit
 
@@ -278,10 +287,10 @@ Each adapter takes the field's pinned `tp1:` string, never a short form, so that
 text-inspect --print-policy-string --policy-string label:any:graphemes=1..128
 ```
 
-In the examples, `DISPLAY_NAME` holds that string, `tp1:u18.0r1:any:bidi-controls@1=reject,...,word-joiners@1=repair:b6fbb4dd0fed4653` in full. Every adapter writes each problem the same way, here for a display name with a right-to-left override in it:
+In the examples, `DISPLAY_NAME` holds that string, `tp1:u18.0r1:any:apostrophe-variants@1=repair,...,word-joiners@1=repair:20d9c0ee03b00b90` in full. Every adapter writes each problem the same way, here for a display name with a right-to-left override in it:
 
 ```text
-1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1]
+1:8 (bytes 7-10): contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [direction-overrides@1]
 ```
 
 That is the line and the column, from 1, the column counted in code points; the range in UTF-8 bytes; the words, which complete a sentence whose subject is the field; and the catalogue ID to key your translations by, since the English can change in any release. A length limit concerns the whole field and has no place: `is longer than this field allows (129 graphemes, at most 128) [limit:max]`. The adapters also give each problem as a record, with the catalogue's next step, such as "Remove the direction control: ...". A value the policy accepts costs one admission; the words are made only for a refusal. A value longer than the adapter's input cap is refused unread, as `input-too-large`. The adapters are experimental, as the one-call check they use for the words. [What each field needs](#what-each-field-needs) · [Show a refusal](../../text-policy-ffi/README.md#show-a-refusal-to-the-person-who-typed-it)
@@ -308,7 +317,7 @@ const SignupV = v.object({ name: v.pipe(v.string(), v.rawTransform(valibotTransf
 ```
 
 ```text
-✖ 1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1]
+✖ 1:8 (bytes 7-10): contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [direction-overrides@1]
   → at name
 ```
 
@@ -320,8 +329,8 @@ Zod's issue carries the problem's record in `params.violation`. In TanStack Form
   "error": [
     {
       "code": "custom",
-      "message": "1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1]",
-      "params": { "violation": { "id": "bidi-controls@1", "line": 1, "column": 8, "bytes": [7, 10], "span": [7, 8], ... } },
+      "message": "1:8 (bytes 7-10): contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [direction-overrides@1]",
+      "params": { "violation": { "id": "direction-overrides@1", "line": 1, "column": 8, "bytes": [7, 10], "span": [7, 8], ... } },
       "path": ["name"]
     }
   ],
@@ -331,7 +340,7 @@ Zod's issue carries the problem's record in `params.violation`. In TanStack Form
 
 Hono's default answer, like FastAPI's below, sends the refused value back as it came: the response carries the override itself, shown escaped here. Render only `message`, never `data`, and keep the response out of logs a terminal shows, or answer with your own hook.
 
-In the page, check the field as the person types: `bindInputValidity(input, displayName)` checks the value on every edit and sets the first problem as the control's validity message, which the browser shows and which blocks the submission, as "The text contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'." Check the server's copy again with the same pin, and store the text the schema accepts, not the control's value. [Where to check](destinations.md#where-to-check)
+In the page, check the field as the person types: `bindInputValidity(input, displayName)` checks the value on every edit and sets the first problem as the control's validity message, which the browser shows and which blocks the submission, as "The text contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'." Check the server's copy again with the same pin, and store the text the schema accepts, not the control's value. [Where to check](destinations.md#where-to-check)
 
 ### Python: Pydantic, FastAPI and Django
 
@@ -355,7 +364,7 @@ Signup(name="invoice\u202egpj.exe")  # raises pydantic.ValidationError
 ```text
 1 validation error for Signup
 name
-  1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1] [type=text_policy, input_value='invoice\u202egpj.exe', input_type=str]
+  1:8 (bytes 7-10): contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [direction-overrides@1] [type=text_policy, input_value='invoice\u202egpj.exe', input_type=str]
 ```
 
 Pydantic keeps one error per validator, so a field with several problems has one error: its message has a line for each, and its `ctx["violations"]` holds their records. A FastAPI route that takes `Signup` as its body answers 422 with that error, the records included, here shortened:
@@ -366,9 +375,9 @@ Pydantic keeps one error per validator, so a field with several problems has one
     {
       "type": "text_policy",
       "loc": ["body", "name"],
-      "msg": "1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1]",
+      "msg": "1:8 (bytes 7-10): contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [direction-overrides@1]",
       "input": "invoice\u202egpj.exe",
-      "ctx": { "message": "...", "violations": [{ "id": "bidi-controls@1", "line": 1, "column": 8, "bytes": [7, 10], "span": [7, 8], ... }] }
+      "ctx": { "message": "...", "violations": [{ "id": "direction-overrides@1", "line": 1, "column": 8, "bytes": [7, 10], "span": [7, 8], ... }] }
     }
   ]
 }
@@ -425,7 +434,7 @@ let refused = serde_json::from_str::<Signup>(r#"{"name": "invoice\u202egpj.exe"}
 ```
 
 ```text
-1:8 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [bidi-controls@1] at line 1 column 32
+1:8 (bytes 7-10): contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'invoice' [direction-overrides@1] at line 1 column 32
 ```
 
 The same newtype works in any framework that deserializes requests with serde. A serde error is text alone, so a program reads the problems back from its lines; [`Tags`](../../examples/integrations/rust/src/lib.rs) shows a list whose items' problems start with their index.
@@ -656,13 +665,13 @@ text-inspect --print-policy-string --policy prose --refuse-hidden-deletions \
 That prints this pinned policy string (19 rules, `latin-text`, under `u18.0r1`):
 
 ```text
-tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:334adb585af9a301
+tp1:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:2f4d6c4eeb74a2d4
 ```
 
 - **Refuses a soft hyphen (U+00AD):**
 
   ```sh
-  PIN='tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:334adb585af9a301'
+  PIN='tp1:u18.0r1:latin-text@1:controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,word-joiners@1=reject:2f4d6c4eeb74a2d4'
   printf '%b' 'hand\u00ADbook\n' | text-inspect --policy-string "$PIN" -
   ```
 

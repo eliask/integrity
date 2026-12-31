@@ -942,7 +942,7 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
             "Writing systems only (latin-text)",
         ),
         (
-            r#"{"repertoire":{"mode":"packs","packs":["latin-text"]},"rules":{"bidi-controls":"reject","invisibles":"reject"}}"#,
+            r#"{"repertoire":{"mode":"packs","packs":["latin-text"]},"rules":{"direction-overrides":"reject","invisibles":"reject"}}"#,
             "Selected checks (2 rules, latin-text)",
         ),
     ] {
@@ -959,7 +959,7 @@ fn compile_policy_builds_drafts_and_labels_them_by_their_rules() {
             "empty-packs",
         ),
         (
-            r#"{"repertoire":{"mode":"unrestricted"},"rules":{"bidi-controls":"repair"}}"#,
+            r#"{"repertoire":{"mode":"unrestricted"},"rules":{"direction-overrides":"repair"}}"#,
             "no-repair",
         ),
         (r#"{"repertoire":{"packs":[]}}"#, "invalid-value"),
@@ -1237,8 +1237,7 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
     assert_eq!(obs_scalars, vec![Some(0x200b), Some(0x00a0)]);
 
     // 3. A refusal lists every violation at the stage that failed, first by location and then in
-    // catalogue order: the unclosed RLO (F01) is refused by both rules and the Latin pack at bytes
-    // 0..3.
+    // The unclosed RLO (F01) is refused by direction-overrides alone at bytes 0..3.
     let _ = register_bytes(&mut engine, "f01", "1", "1", "\u{202e}txt.exe".as_bytes());
     let ref_req = envelope(
         "eval-refuse",
@@ -1273,14 +1272,8 @@ fn evaluate_pass_refuse_capacity_stop_and_report_options_isolation() {
         })
         .collect();
     let rlo = "{\"kind\":\"exact\",\"span\":[0,3]}".to_owned();
-    assert_eq!(
-        violations,
-        [
-            ("bidi-controls@1".to_owned(), rlo.clone()),
-            ("invisibles@1".to_owned(), rlo)
-        ]
-    );
-    assert_eq!(at(refusal, &["violations", "total"]).as_u64(), Some(2));
+    assert_eq!(violations, [("direction-overrides@1".to_owned(), rlo)]);
+    assert_eq!(at(refusal, &["violations", "total"]).as_u64(), Some(1));
 
     // 4. An evaluation past a cap stops with an error naming the resource and its cap, and keeps
     // no run.
@@ -1623,7 +1616,7 @@ fn policy_cache_cap_and_refusal_record() {
 
     // 2. A refusal frame carries the refusal record: the stage that failed, the exact count per
     // subject, and the violations in order with their total. It carries no refused text.
-    let pol0_ident = run_key_policy(&mut engine, "any:bidi-controls=reject");
+    let pol0_ident = run_key_policy(&mut engine, "any:direction-overrides=reject");
     let _ = register_bytes(
         &mut engine,
         "f01-opt",
@@ -1650,7 +1643,7 @@ fn policy_cache_cap_and_refusal_record() {
     let refusal = at(value, &["refusal"]);
     assert_eq!(
         refusal.to_canonical_string(),
-        "{\"at\":{\"stage\":\"candidate\"},\"counts\":[{\"count\":1,\"subject\":{\"kind\":\"rule\",\"rule\":\"bidi-controls@1\"}}],\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\"violations\":{\"items\":[{\"at\":{\"stage\":\"candidate\"},\"location\":{\"kind\":\"exact\",\"span\":[0,3]},\"reason\":{\"kind\":\"rule\",\"match\":{\"classes\":[\"Cf\",\"Bidi_Control\",\"Default_Ignorable_Code_Point\"],\"kind\":\"scalar\",\"name\":\"RIGHT-TO-LEFT OVERRIDE\",\"scalar\":8238},\"rule\":\"bidi-controls@1\"}}],\"total\":1,\"truncated\":false}}"
+        "{\"at\":{\"stage\":\"candidate\"},\"counts\":[{\"count\":1,\"subject\":{\"kind\":\"rule\",\"rule\":\"direction-overrides@1\"}}],\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"},\"violations\":{\"items\":[{\"at\":{\"stage\":\"candidate\"},\"location\":{\"kind\":\"exact\",\"span\":[0,3]},\"reason\":{\"kind\":\"rule\",\"match\":{\"classes\":[\"Cf\",\"Bidi_Control\",\"Default_Ignorable_Code_Point\"],\"kind\":\"scalar\",\"name\":\"RIGHT-TO-LEFT OVERRIDE\",\"scalar\":8238},\"rule\":\"direction-overrides@1\"}}],\"total\":1,\"truncated\":false}}"
     );
     let roles: Vec<&str> = at(frame, &["values"])
         .as_array()
@@ -2110,9 +2103,9 @@ fn violations_and_characters_past_their_limits_keep_exact_totals() {
     let policy_ident = run_key_policy(&mut engine, "prose:latin-text");
     let cb = default_core_options_json(65_536);
 
-    // 300 right-to-left overrides, each refused by the direction-control rule, the
-    // invisible-character rule and the Latin pack, and each a special character: more than the
-    // 64 violations a refusal keeps and the 256 characters the page asks for.
+    // 300 right-to-left overrides, each refused by direction-overrides and each a special
+    // character: more than the 64 violations a refusal keeps and the 256 characters the page asks
+    // for.
     let text = "a\u{202e}".repeat(300);
     let _ = register_bytes(&mut engine, "many-rlo", "1", "1", text.as_bytes());
     let req = envelope(
@@ -2130,12 +2123,12 @@ fn violations_and_characters_past_their_limits_keep_exact_totals() {
     );
     let violations = at(refusal, &["violations"]);
     assert_eq!(at(violations, &["items"]).as_array().unwrap().len(), 64);
-    assert_eq!(at(violations, &["total"]).as_u64(), Some(600));
+    assert_eq!(at(violations, &["total"]).as_u64(), Some(300));
     assert_eq!(at(violations, &["truncated"]), &JcsValue::Bool(true));
     // The counts per subject are exact, whatever was kept.
     assert_eq!(
         at(refusal, &["counts"]).to_canonical_string(),
-        "[{\"count\":300,\"subject\":{\"kind\":\"rule\",\"rule\":\"bidi-controls@1\"}},{\"count\":300,\"subject\":{\"kind\":\"rule\",\"rule\":\"invisibles@1\"}}]"
+        "[{\"count\":300,\"subject\":{\"kind\":\"rule\",\"rule\":\"direction-overrides@1\"}}]"
     );
 
     let characters = at(frame, &["metadata", "inspection", "characters"]);

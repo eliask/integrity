@@ -2852,7 +2852,6 @@ struct ReviewState {
     non_nfc_start: Option<StartInfo>,
     tag_payload_start: Option<(StartInfo, TagPrefix)>,
     emoji_cluster_start: Option<StartInfo>,
-    inv_tag_cache: Option<(StartInfo, TagPrefix, usize)>,
     word_bufs: [[u8; WORD_PROBE_BYTES]; 4],
     word_a_info: Option<WordInfo>,
     word_b_info: Option<WordInfo>,
@@ -3105,7 +3104,6 @@ impl ReviewStream {
                 non_nfc_start: None,
                 tag_payload_start: None,
                 emoji_cluster_start: None,
-                inv_tag_cache: None,
                 word_bufs: [[0u8; WORD_PROBE_BYTES]; 4],
                 word_a_info: None,
                 word_b_info: None,
@@ -3941,27 +3939,13 @@ impl ReviewStream {
             state.feed_lookahead_scalar_cold(snap, storage)?;
         }
 
-        // Update cumulative tag payload and VS byte counts, plus inv_tag_cache, before dispatch.
-        // Only TagPayload scalars (U+E0020..=U+E007E) belong in inv_tag_cache; U+E0001 and
-        // U+E007F are separate scalars and must not extend a TagPayload span.
+        // Update cumulative tag payload and VS byte counts before dispatch.
         let (tag_ascii, vs_b) = if is_ascii || scalar < '\u{FE00}' {
             (None, None)
         } else {
             let ta = tag_payload_ascii(scalar);
-            if let Some(a) = ta {
+            if ta.is_some() {
                 state.cum_tag_payloads = state.cum_tag_payloads.saturating_add(1);
-                match &mut state.inv_tag_cache {
-                    Some((info, tp, last_end)) if *last_end == snap.dec_start => {
-                        info.push_scalar(scalar);
-                        tp.push(a);
-                        *last_end = snap.dec_end;
-                    }
-                    slot => {
-                        let mut tp = TagPrefix::new(snap.tag_idx);
-                        tp.push(a);
-                        *slot = Some((StartInfo::from_snap(snap), tp, snap.dec_end));
-                    }
-                }
             }
             let vb = vs_byte(scalar);
             if vb.is_some() {
@@ -7075,7 +7059,9 @@ impl ReviewState {
             match rule {
                 RuleId::TAG_PAYLOADS => Reason::TagPayload,
                 RuleId::EMOJI => Reason::Emoji,
-                RuleId::BIDI_CONTROLS => Reason::DirectionOverride,
+                RuleId::DIRECTION_OVERRIDES => Reason::DirectionOverride,
+                RuleId::DIRECTION_ISOLATES => Reason::DirectionIsolate,
+                RuleId::DIRECTION_EMBEDDINGS => Reason::DirectionEmbedding,
                 RuleId::DIRECTION_MARKS => Reason::DirectionMark,
                 RuleId::OBJECT_REPLACEMENTS => Reason::ObjectPlaceholder,
                 RuleId::REPLACEMENT_CHARACTERS => Reason::ReplacementCharacter,
@@ -7105,7 +7091,7 @@ impl ReviewState {
             }
         };
 
-        let f = self.build_narrow_finding(rule, source, reason, dec_start, dec_end, kind, acct)?;
+        let f = self.build_narrow_finding(rule, source, reason, dec_start, dec_end, acct)?;
         if let MatchKind::Scalar { scalar, .. } = kind
             && dec_start != 0
             && dec_end - dec_start == scalar.len_utf8()
@@ -7134,7 +7120,6 @@ impl ReviewState {
         reason: Reason,
         dec_start: usize,
         dec_end: usize,
-        kind: MatchKind,
         acct: &mut Accounting<'_>,
     ) -> Result<StreamFinding, Exhaustion> {
         if rule == RuleId::TAG_PAYLOADS
@@ -7144,37 +7129,6 @@ impl ReviewState {
             let e_snap = self.find_snap_end(dec_end);
             let orig_end = e_snap.map_or(info.orig_start, |s| s.orig_end);
             let end_idx = e_snap.map_or(info.scalar_idx + 1, |s| s.scalar_idx + 1);
-            return self.make_narrow_finding(
-                dec_start,
-                dec_end,
-                info.orig_start,
-                orig_end,
-                info.line,
-                info.column,
-                source,
-                reason,
-                ScalarPrefix::from_start_info(&info, end_idx),
-                Some(LocExtra {
-                    tags: Some(tp),
-                    vs_bytes: None,
-                    word: None,
-                }),
-                acct,
-            );
-        }
-        if rule == RuleId::INVISIBLES
-            && reason == Reason::TagPayload
-            && matches!(kind, MatchKind::TagPayload)
-            && let Some((info, tp, last_end)) = &self.inv_tag_cache
-            && info.dec_start == dec_start
-            && *last_end == dec_end
-        {
-            let info = *info;
-            let tp = *tp;
-            let e_snap = self.find_snap_end(dec_end);
-            let orig_end = e_snap.map_or(info.orig_start, |s| s.orig_end);
-            let end_idx = e_snap.map_or(info.scalar_idx + 1, |s| s.scalar_idx + 1);
-            self.inv_tag_cache = None;
             return self.make_narrow_finding(
                 dec_start,
                 dec_end,

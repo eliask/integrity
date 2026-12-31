@@ -18,9 +18,9 @@ use super::marks::{
 };
 use super::non_nfc::{NonNfcMachine, non_nfc_trigger};
 use super::scalars::{
-    ControlsExceptTabLfCrMachine, STATELESS_RULES_MASK, SourceControlsMachine,
-    char_only_stateless_hits, controls_except_tab_lf_cr_trigger, emit_stateless_hit,
-    is_compatibility_note, source_controls_trigger, stateless_hits,
+    ControlsExceptTabLfCrMachine, DIRECTION_CONTROLS_MASK, STATELESS_RULES_MASK,
+    SourceControlsMachine, char_only_stateless_hits, controls_except_tab_lf_cr_trigger,
+    emit_stateless_hit, is_compatibility_note, source_controls_trigger, stateless_hits,
 };
 use super::separators::{
     SeparatorRule, SeparatorsMachine, ideographic_space_trigger, nonstandard_separators_trigger,
@@ -129,7 +129,7 @@ pub(crate) struct OpenWideStarts {
 pub(crate) const FUSED_RULES_MASK: u64 = STATELESS_RULES_MASK | STEP3_STATEFUL_MASK;
 
 /// Rules whose trigger or stateless check reads `ScalarFacts` (`common_props.lookup`).
-const NEEDS_FACTS_FOR_TRIGGER_MASK: u64 = rule_bit(RuleId::BIDI_CONTROLS)
+const NEEDS_FACTS_FOR_TRIGGER_MASK: u64 = DIRECTION_CONTROLS_MASK
     | rule_bit(RuleId::CONTROLS)
     | rule_bit(RuleId::CONTROLS_EXCEPT_LF)
     | rule_bit(RuleId::CONTROLS_EXCEPT_TAB_LF)
@@ -355,9 +355,18 @@ pub(crate) fn run_single_step3_rule(
     emit: &mut RuleSink<'_>,
 ) -> Result<(), Exhaustion> {
     match rule {
-        RuleId::BIDI_CONTROLS => run_single_stateless::<{ RuleId::BIDI_CONTROLS.index() }, true>(
-            edition, text, acct, emit,
-        ),
+        RuleId::DIRECTION_OVERRIDES => run_single_stateless::<
+            { RuleId::DIRECTION_OVERRIDES.index() },
+            true,
+        >(edition, text, acct, emit),
+        RuleId::DIRECTION_ISOLATES => run_single_stateless::<
+            { RuleId::DIRECTION_ISOLATES.index() },
+            true,
+        >(edition, text, acct, emit),
+        RuleId::DIRECTION_EMBEDDINGS => run_single_stateless::<
+            { RuleId::DIRECTION_EMBEDDINGS.index() },
+            true,
+        >(edition, text, acct, emit),
         RuleId::DIRECTION_MARKS => {
             run_single_stateless::<{ RuleId::DIRECTION_MARKS.index() }, false>(
                 edition, text, acct, emit,
@@ -1594,9 +1603,9 @@ mod tests {
             if classes.contains(Class::BidiControl) && !super::super::context::is_direction_mark(ch)
             {
                 assert_ne!(
-                    covered & rule_bit(RuleId::BIDI_CONTROLS),
+                    covered & DIRECTION_CONTROLS_MASK,
                     0,
-                    "bidi-controls missing U+{:04X}",
+                    "no direction-control rule for U+{:04X}",
                     u32::from(ch)
                 );
             }
@@ -1626,7 +1635,7 @@ mod tests {
                     u32::from(ch)
                 );
             }
-            if ch != '\u{3000}' && range_value(tables.width_forms, ch) {
+            if !matches!(ch, '\u{3000}' | '\u{FFA0}') && range_value(tables.width_forms, ch) {
                 assert_ne!(
                     covered & rule_bit(RuleId::WIDTH_FORMS),
                     0,

@@ -11,6 +11,12 @@
 # kind a, else b, else c. `what` names the class in the evidence page's tables.
 
 [[class]]
+id = "file-name"
+kind = "a"
+what = "Hidden characters in a file name"
+rules = ["file-name"]
+
+[[class]]
 id = "test-data"
 kind = "c"
 what = "Test data"
@@ -18,6 +24,13 @@ paths = ["**/test/**", "**/tests/**", "**/Test/**", "**/testdata/**", "**/testsu
          "**/testData/**", "**/fixtures/**", "**/tap-snapshots/**", "**/__snapshots__/**",
          "tsc/testdata/**", "tsc/internal/fourslash/**", "e2e-tests/**", "Lib/test/**", "t/**",
          "**/test_*.py", "**/*_test.go"]
+
+[[class]]
+id = "binary-without-nul"
+kind = "c"
+what = "Binary files without a NUL byte"
+members = ["php_php-src", "organicmaps_organicmaps"]
+paths = ["pear/install-pear-nozlib.phar", "data/drules_proto*.bin"]
 
 [[class]]
 id = "legacy-encoding"
@@ -31,7 +44,7 @@ kind = "c"
 what = "Generated and vendored files"
 paths = ["**/configure", "**/configure.orig", "build/ltmain.sh", "doc/*.0", "doc/*.info",
          "po/en@boldquot.po", ".yarn/releases/**", "deps/crates/vendor/**", "libgrust/rustc-lib/**",
-         "resources/lib/**"]
+         "resources/lib/**", "dist/**"]
 
 [[class]]
 id = "stray-file"
@@ -72,7 +85,7 @@ members = ["keymanapp_keyboards"]
 id = "embeddings-in-translations"
 kind = "c"
 what = "Embeddings in translations"
-rules = ["bidi-controls", "invisibles"]
+rules = ["direction-embeddings"]
 chars = ["U+202A", "U+202B", "U+202C"]
 
 [[class]]
@@ -124,7 +137,8 @@ rules = ["replacement-characters", "private-use"]
 id = "hidden-characters"
 kind = "a"
 what = "Hidden characters with no role"
-rules = ["invisibles", "source-controls", "bidi-controls", "direction-marks", "soft-hyphens",
+rules = ["invisibles", "source-controls", "direction-overrides", "direction-isolates",
+         "direction-embeddings", "direction-marks", "soft-hyphens",
          "word-joiners", "ideographic-space", "nonstandard-separators", "object-replacements",
          "blank-substitutes", "tag-payloads", "controls-except-tab-lf", "paste-debris",
          "line-end-whitespace"]

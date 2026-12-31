@@ -56,7 +56,7 @@ test("the browser helper sets the first violation as the control's validity mess
     await cdp.evaluate(`document.getElementById("name").focus()`);
     await cdp.send("Input.insertText", { text: "Al\u202Eice" });
     assert.deepEqual(await state(), {
-      message: "The text contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'.",
+      message: "The text contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'.",
       form: false,
     });
     // Type a no-break space over the override: valid, and the schema gives the repaired text to

@@ -35,7 +35,9 @@ stacked-marks|techniques|Seven combining marks on one letter|0061 0301 0301 0301
 direction-mark|both|A direction mark at the end of a right-to-left name|05E9 05DC 05D5 05DD 200F|pass|refuse:direction-marks@1|refuse:direction-marks@1|`direction-marks=reject`; reviewed localization data checked with `source` permits it
 direction-marks-repeated|policies|Two of the same direction mark in a row|05E9 05DC 05D5 05DD 200E 200E 0020 0035|repair:paste-debris@1=05E9 05DC 05D5 05DD 200E 0020 0035|refuse:direction-marks@1|refuse:direction-marks@1|`paste-debris=reject` refuses the second instead of removing it
 direction-marks-different|policies|Two different direction marks in a row|05E9 05DC 05D5 05DD 200F 200E 0020 0035|pass|refuse:direction-marks@1|refuse:direction-marks@1|`direction-marks=reject`
-bidi-override|techniques|A right-to-left override|0061 202E 0062|refuse:bidi-controls@1+invisibles@1|refuse:bidi-controls@1+invisibles@1|refuse:bidi-controls@1+invisibles@1|
+bidi-override|techniques|A right-to-left override|0061 202E 0062|refuse:direction-overrides@1|refuse:direction-overrides@1|refuse:direction-overrides@1|
+bidi-isolate|techniques|A right-to-left isolate before a return, as in Trojan Source|0074 0068 0065 006E 0020 2067 0027 0027 0027 0020 003B 0072 0065 0074 0075 0072 006E|refuse:direction-isolates@1|refuse:direction-isolates@1|refuse:direction-isolates@1|
+bidi-embedding|techniques|A right-to-left embedding that shows 1 - 2 as 2 - 1|0078 0020 003D 0020 202B 0031 0020 002D 0020 0032 202C|refuse:direction-embeddings@1|refuse:direction-embeddings@1|refuse:direction-embeddings@1|
 word-joiner|both|A word joiner between two characters, as in base+delta|0062 0061 0073 0065 2060 002B 0064 0065 006C 0074 0061|pass|repair:word-joiners@1=0062 0061 0073 0065 002B 0064 0065 006C 0074 0061|refuse:word-joiners@1|`word-joiners=reject`
 thin-space-bracket|policies|A thin space bracketed by word joiners|0061 2060 2009 2060 0062|pass|repair:space-variants@1+word-joiners@1=0061 0020 0062|refuse:word-joiners@1|`word-joiners=reject`
 soft-hyphen|both|A soft hyphen inside a word|0069 0067 00AD 006E 006F 0072 0065|pass|repair:soft-hyphens@1=0069 0067 006E 006F 0072 0065|refuse:soft-hyphens@1|`soft-hyphens=reject`
@@ -53,7 +55,7 @@ selector-run|both|A run of variation selectors after a letter|0041 FE00 FE01 FE0
 skin-tone|policies|A skin-tone swatch on its own|0063 0070 003D 0022 1F3FB 0022|pass|pass|pass|`emoji=reject`
 skin-tone-after-space|policies|A skin-tone swatch directly after a space|0061 0020 1F3FB 0062|refuse:detached-marks@1|refuse:detached-marks@1|pass|`detached-marks=reject`
 number-sign|policies|A prepended concatenation mark, such as U+0600 ARABIC NUMBER SIGN, before digits|0600 0661 0662 0663|pass|pass|pass|None: it is a visible sign
-tags|techniques|Tag characters that spell hi|006F 006B E0068 E0069|refuse:invisibles@1+tag-payloads@1|refuse:invisibles@1+tag-payloads@1|refuse:invisibles@1+tag-payloads@1|
+tags|techniques|Tag characters that spell hi|006F 006B E0068 E0069|refuse:tag-payloads@1|refuse:tag-payloads@1|refuse:tag-payloads@1|
 flag|techniques|The flag of England, a tag sequence|1F3F4 E0067 E0062 E0065 E006E E0067 E007F|pass|pass|pass|
 line-separator|both|U+2028 LINE SEPARATOR between words|0061 2028 0062|refuse:nonstandard-separators@1|refuse:line-breaks@1+nonstandard-separators@1|refuse:nonstandard-separators@1|Refused by every preset
 braille-blank|both|U+2800 BRAILLE PATTERN BLANK between words outside Braille|0078 0020 2800 0020 0079|pass|refuse:blank-substitutes@1|refuse:blank-substitutes@1|`blank-substitutes=reject`

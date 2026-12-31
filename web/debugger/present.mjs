@@ -1018,7 +1018,7 @@ const namedByKind = (violation) =>
 
 /**
  * One violation in a line: what refuses it, what it found and where, such as
- * "Direction controls: U+202E RIGHT-TO-LEFT OVERRIDE (byte 2)". A match the record names by its
+ * "Direction overrides: U+202E RIGHT-TO-LEFT OVERRIDE (byte 2)". A match the record names by its
  * kind is said in the engine's words, which say where: "Mixed-script words: contains a word that
  * mixes writing systems (U+0430 CYRILLIC SMALL LETTER A (Cyrillic) in a Latin word) after 'Hi p'".
  */

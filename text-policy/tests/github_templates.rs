@@ -116,7 +116,7 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
     // binary, one that is not UTF-8, and a clean line to the old file.
     let permissive = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
         .args(["--print-policy-string", "--policy", "source"])
-        .args(["--permit", "bidi-controls", "--permit", "invisibles"])
+        .args(["--permit", "direction-overrides", "--permit", "invisibles"])
         .output()
         .unwrap();
     std::fs::write(dir.join(".text-policy"), &permissive.stdout).unwrap();
@@ -134,7 +134,7 @@ fn the_pull_request_check_cannot_be_weakened_by_the_change_and_names_what_it_ski
         assert_eq!(out.status.code(), Some(1), "{log}");
         for annotation in [
             "::notice file=.text-policy::This pull request changes .text-policy",
-            "::error file=a.c,line=2,col=12,title=bidi-controls invisibles::",
+            "::error file=a.c,line=2,col=12,title=direction-overrides::",
             "::error file=latin1.c,line=1,col=4,title=encoding::",
             "::warning file=nul.c,title=not checked::not text (a NUL byte at byte 1)",
         ] {
@@ -219,7 +219,7 @@ fn a_pull_request_cannot_hide_a_character_in_the_policy_file() {
         assert_eq!(out.status.code(), Some(1), "{log}");
         for annotation in [
             "::notice file=.text-policy::This pull request changes .text-policy",
-            "::error file=.text-policy,line=2,col=4,title=bidi-controls invisibles::U+202E",
+            "::error file=.text-policy,line=2,col=4,title=direction-overrides::U+202E",
         ] {
             assert!(log.contains(annotation), "{annotation}\n{log}");
         }
@@ -320,7 +320,7 @@ fn the_base_commits_policy_is_named_and_read_from_the_base_for_the_action_too() 
     let base_with_ci = git(&dir, &["rev-parse", "HEAD"]).trim().to_owned();
     let permissive = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
         .args(["--print-policy-string", "--policy", "source"])
-        .args(["--permit", "bidi-controls", "--permit", "invisibles"])
+        .args(["--permit", "direction-overrides"])
         .output()
         .unwrap();
     for name in [".text-policy", "ci.policy"] {
@@ -358,7 +358,7 @@ fn the_base_commits_policy_is_named_and_read_from_the_base_for_the_action_too() 
     assert_eq!(out.status.code(), Some(1), "{log}");
     for line in [
         "::notice file=ci.policy::This pull request changes ci.policy",
-        "::error file=new.rs,line=1,col=2,title=bidi-controls invisibles::",
+        "::error file=new.rs,line=1,col=2,title=direction-overrides::",
     ] {
         assert!(log.contains(line), "{line}\n{log}");
     }
@@ -569,9 +569,9 @@ fn the_commit_hook_checks_the_staged_files_names_and_policy() {
     let log = String::from_utf8(out.stdout.clone()).unwrap();
     assert_eq!(out.status.code(), Some(1), "{log}");
     for line in [
-        "bad.rs:1:11: error[bidi-controls, invisibles]: U+202E",
-        "deps.lock:1:6: error[bidi-controls, invisibles]: U+202E",
-        "u16.c:1:12: error[bidi-controls, invisibles]: U+202E",
+        "bad.rs:1:11: error[direction-overrides]: U+202E",
+        "deps.lock:1:6: error[direction-overrides]: U+202E",
+        "u16.c:1:12: error[direction-overrides]: U+202E",
         "n\\u{202E}.rs: source: refused: the file name holds U+202E",
         "logo.png: not checked: not text",
     ] {
@@ -589,7 +589,7 @@ fn the_commit_hook_checks_the_staged_files_names_and_policy() {
     // The staged .text-policy decides; with unstaged edits to it the hook stops.
     let permissive = Command::new(env!("CARGO_BIN_EXE_text-inspect"))
         .args(["--print-policy-string", "--policy", "source"])
-        .args(["--permit", "bidi-controls", "--permit", "invisibles"])
+        .args(["--permit", "direction-overrides"])
         .output()
         .unwrap();
     std::fs::write(dir.join(".text-policy"), &permissive.stdout).unwrap();
@@ -634,7 +634,7 @@ fn the_lefthook_recipe_checks_the_staged_blobs() {
     let log = String::from_utf8(out.stdout.clone()).unwrap();
     assert_eq!(out.status.code(), Some(1), "{log}");
     assert!(
-        log.contains("bad.rs:1:11: error[bidi-controls, invisibles]"),
+        log.contains("bad.rs:1:11: error[direction-overrides]"),
         "{log}"
     );
     let _ = std::fs::remove_dir_all(dir);

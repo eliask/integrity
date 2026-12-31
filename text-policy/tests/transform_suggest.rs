@@ -338,7 +338,7 @@ fn what_no_operation_fixes_is_left_in_the_trial() {
     let left: Vec<_> = still.counts().map(|(subject, _)| subject).collect();
     assert!(left.contains(&text_policy::Subject::Repertoire), "{left:?}");
     assert!(
-        !left.contains(&text_policy::Subject::Rule(RuleId::BIDI_CONTROLS)),
+        !left.contains(&text_policy::Subject::Rule(RuleId::DIRECTION_OVERRIDES)),
         "{left:?}"
     );
 }

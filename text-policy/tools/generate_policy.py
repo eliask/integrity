@@ -1102,9 +1102,9 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
         return None
 
     def build_base_and_kills():
-        # RuleId::ALL bit indices 0..35, plus:
-        # 35 = KILL_REVIEW_MODE_BIT, 36 = KILL_RESTRICTED_MARKS_BIT, 37 = KILL_MIXED_SCRIPT_BIT.
-        kill_bits = 38
+        # RuleId::ALL bit indices 0..37, plus:
+        # 37 = KILL_REVIEW_MODE_BIT, 38 = KILL_RESTRICTED_MARKS_BIT, 39 = KILL_MIXED_SCRIPT_BIT.
+        kill_bits = 40
         raw0 = bytearray(65536)
         raw1 = bytearray(65536)
         kills = [{} for _ in range(kill_bits)]
@@ -1129,7 +1129,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                 # The skim refuses a space or tab before LF under line-end-whitespace, so that
                 # rule leaves a tab boring; the rules that match a tab, or a run or edge it starts,
                 # do not.
-                for b in (5, 7, 22, 23, 26, 35):
+                for b in (5, 7, 22, 23, 26, 37):
                     add_kill(b, cp)
                 continue
 
@@ -1221,7 +1221,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
             raw1[cp] = b1
 
             if b0 != 0 and b1 == 0:
-                add_kill(37, cp)  # KILL_MIXED_SCRIPT_BIT
+                add_kill(39, cp)  # KILL_MIXED_SCRIPT_BIT
 
             # Stateless rule hits
             if m & cc_bit:
@@ -1232,12 +1232,16 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                         add_kill(6, cp)  # CONTROLS_EXCEPT_TAB_LF
                 if cp not in (0x09, 0x0A):
                     add_kill(31, cp)  # SOURCE_CONTROLS
-                add_kill(35, cp)  # KILL_REVIEW_MODE_BIT
+                add_kill(37, cp)  # KILL_REVIEW_MODE_BIT
             if cp == 0x0D:
                 add_kill(6, cp)   # CONTROLS_EXCEPT_TAB_LF
                 add_kill(14, cp)  # CR
-            if (m & bidi_bit) and cp not in (0x200E, 0x200F, 0x061C):
-                add_kill(2, cp)   # BIDI_CONTROLS
+            if cp in (0x202D, 0x202E):
+                add_kill(2, cp)   # DIRECTION_OVERRIDES
+            if 0x2066 <= cp <= 0x2069:
+                add_kill(35, cp)  # DIRECTION_ISOLATES
+            if cp in (0x202A, 0x202B, 0x202C):
+                add_kill(36, cp)  # DIRECTION_EMBEDDINGS
             if cp in (0x200E, 0x200F, 0x061C):
                 add_kill(3, cp)   # DIRECTION_MARKS
             if m & co_bit:
@@ -1252,7 +1256,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
                 add_kill(12, cp)  # OBJECT_REPLACEMENTS
             if cp == 0xFFFD:
                 add_kill(32, cp)  # REPLACEMENT_CHARACTERS
-            if width[cp] and cp != 0x3000:
+            if width[cp] and cp not in (0x3000, 0xFFA0):
                 add_kill(9, cp)   # WIDTH_FORMS
             if 0xFB00 <= cp <= 0xFB06:
                 add_kill(29, cp)  # LATIN_LIGATURES
@@ -1262,9 +1266,9 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
             # Stateful cold triggers & review mode
             if cp in (0x0A, 0x0B, 0x0C, 0x0D, 0x85, 0x2028, 0x2029):
                 add_kill(15, cp)  # LINE_BREAKS
-                add_kill(35, cp)  # KILL_REVIEW_MODE_BIT
+                add_kill(37, cp)  # KILL_REVIEW_MODE_BIT
             if compat_notes[cp]:
-                add_kill(35, cp)  # KILL_REVIEW_MODE_BIT
+                add_kill(37, cp)  # KILL_REVIEW_MODE_BIT
             if m & tag_bit:
                 add_kill(0, cp)   # TAG_PAYLOADS
             if cp == 0x2800:
@@ -1301,7 +1305,7 @@ def compiled_skim_tables(data, out, unicode_data, masks, styled, allowed):
             if marks[cp]:
                 if cp == 0x20E3:
                     add_kill(1, cp)   # EMOJI
-                add_kill(36, cp)      # KILL_RESTRICTED_MARKS_BIT
+                add_kill(38, cp)      # KILL_RESTRICTED_MARKS_BIT
             else:
                 if nfd_marks[cp] > 3:
                     add_kill(25, cp)  # EXCESSIVE_MARKS

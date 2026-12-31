@@ -163,11 +163,11 @@ impl RuleId {
         row = dict.fromkeys(catalogue.FIELDS, "word") | {
             "incidents": [],
             "status": "unsupported",
-            "handling": "Run `text-inspect --policy source FILE` or reject bidi-controls.",
+            "handling": "Run `text-inspect --policy source FILE` or reject direction-overrides.",
         }
         rendered = catalogue.render_row(row, {}, None)
         self.assertIn("`text-inspect --policy source FILE`", rendered)
-        self.assertIn("`bidi-controls`", rendered)
+        self.assertIn("`direction-overrides`", rendered)
         self.assertNotIn("`source`", rendered)
 
     def test_duplicate_test_links_are_deduplicated_after_checking_expectations(self):

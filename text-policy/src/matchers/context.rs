@@ -9,8 +9,7 @@ pub(crate) const fn is_line_break(scalar: char) -> bool {
 }
 
 /// U+200E LEFT-TO-RIGHT MARK, U+200F RIGHT-TO-LEFT MARK and U+061C ARABIC LETTER MARK: the
-/// direction marks, which `direction-marks` matches and `bidi-controls` and `invisibles`
-/// leave to it.
+/// direction marks, which `direction-marks` matches and `invisibles` leaves to it.
 pub(crate) const fn is_direction_mark(scalar: char) -> bool {
     matches!(scalar, '\u{200E}' | '\u{200F}' | '\u{061C}')
 }

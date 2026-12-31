@@ -24,10 +24,8 @@
 //! **Coupling to the rule catalogue.** Direction marks (U+200E, U+200F, U+061C), U+2800 BRAILLE
 //! PATTERN BLANK, U+FFFC OBJECT REPLACEMENT CHARACTER, controls, TAB and a leading U+FEFF are
 //! classified from their scalar facts and context by [`ReviewStream`], whichever
-//! rule matched them, if any. The catalogue is moving these scalars between rules
-//! (`direction-marks`, `blank-substitutes`, `object-replacements` split out of
-//! `bidi-controls` and `invisibles`), and this classification must not change when a rule ID
-//! does. The other reasons come from the rules in [`RULES`], whose matchers define the contexts
+//! rule matched them, if any, so this classification does not change when the catalogue moves
+//! a scalar from one rule to another, as it moved the direction controls out of `invisibles`. The other reasons come from the rules in [`RULES`], whose matchers define the contexts
 //! (exemptions for real writing systems, emoji and registered variation sequences).
 
 use std::fmt;
@@ -81,10 +79,10 @@ const NON_JOINER_REACH: usize = 4;
 /// and line feeds come from the scan of scalar facts, which also classifies what `direction-marks`,
 /// `object-replacements`, `replacement-characters` and `blank-substitutes` match; those
 /// four run so that a review counts their matches.
-pub const RULES: [RuleId; 27] = [
+pub const RULES: [RuleId; 29] = [
     RuleId::TAG_PAYLOADS,
     RuleId::EMOJI,
-    RuleId::BIDI_CONTROLS,
+    RuleId::DIRECTION_OVERRIDES,
     RuleId::DIRECTION_MARKS,
     RuleId::INVISIBLES,
     RuleId::STYLED_ALPHANUMERICS,
@@ -109,10 +107,12 @@ pub const RULES: [RuleId; 27] = [
     RuleId::WORD_JOINERS,
     RuleId::REPLACEMENT_CHARACTERS,
     RuleId::IDEOGRAPHIC_SPACE,
+    RuleId::DIRECTION_ISOLATES,
+    RuleId::DIRECTION_EMBEDDINGS,
 ];
 
 /// The source index of the scan of scalar facts, after the rules.
-#[allow(clippy::cast_possible_truncation, reason = "27 rules")]
+#[allow(clippy::cast_possible_truncation, reason = "29 rules")]
 const SCAN: u8 = RULES.len() as u8;
 
 /// Where the text came from, which decides what a leading U+FEFF is.

@@ -1,0 +1,89 @@
+# Scalars that more than one rule can match, each with why both keep it. Checked by
+# `rules_share_scalars_only_where_rule_overlaps_txt_says` in text-policy/src/matchers/ownership.rs,
+# which probes every scalar two character rules could match, in fixed contexts, and fails on a
+# pair or scalar not written here and on a pair here that no longer occurs.
+#
+# A permit or repair on one rule does exactly that only where no other rule matches the same
+# character, so give a scalar to one rule rather than writing it here. A line `RULE RULE SCALARS`
+# names two rules in alphabetical order and the scalars, as hex code points and ranges, where
+# matches of both cover one occurrence; the indented lines after it give the reason.
+
+arrangement non-nfc line-end-whitespace outer-whitespace repeated-spaces detached-marks excessive-marks blank mixed-script-words
+  These rules match where characters stand or how a sequence is spelled: a space at the end of
+  a line, a mark with nothing to sit on, text that is only blanks, a word that mixes scripts.
+  Each is a hazard beside what the characters are, so they share characters with the character
+  rules by design, and admitting a character never admits a bad arrangement of it.
+
+controls-except-lf controls-except-tab-lf 0000..0008 000B..001F 007F..009F
+  The four control rules are strictness levels of one class, and a field selects one of them:
+  label controls-except-lf, prose controls-except-tab-lf, source source-controls.
+
+controls-except-lf controls 0000..0009 000B..001F 007F..009F
+  Strictness levels of one class, as above.
+
+controls-except-lf cr 000D
+  cr decides how line endings are written. A carriage return is also a control that sends a
+  terminal's cursor back to overwrite the line, so a field that keeps carriage returns permits
+  both; a CRLF line ending is outside controls-except-tab-lf and source-controls.
+
+controls-except-lf line-breaks 000B..000D 0085
+  line-breaks decides whether a value may span lines; VT, FF, CR and NEL are also controls a
+  terminal acts on, so a multiline field still refuses them unless it permits the control rule.
+
+controls-except-lf source-controls 0000..0008 000B..001F 007F..009F
+  Strictness levels of one class, as above.
+
+controls-except-tab-lf controls 0000..0008 000B..001F 007F..009F
+  Strictness levels of one class, as above.
+
+controls-except-tab-lf cr 000D
+  A carriage return without a line feed: as for controls-except-lf and cr.
+
+controls-except-tab-lf line-breaks 000B..000D 0085
+  As for controls-except-lf and line-breaks.
+
+controls-except-tab-lf source-controls 0000..0008 000B..001F 007F..009F
+  Strictness levels of one class, as above.
+
+controls cr 000A 000D
+  controls refuses every control, line feeds included, for a field that holds none; cr's CRLF
+  match covers the line feed.
+
+controls line-breaks 000A..000D 0085
+  As for controls-except-lf and line-breaks, with the line feed that only controls refuses.
+
+controls source-controls 0000..0008 000B..001F 007F..009F
+  Strictness levels of one class, as above.
+
+cr line-breaks 000A 000D
+  cr decides how line endings are written and line-breaks whether there may be any; a field
+  that allows lines and rewrites CRLF repairs cr and permits line-breaks.
+
+cr source-controls 000D
+  A carriage return without a line feed: as for controls-except-lf and cr.
+
+direction-marks paste-debris 061C 200E..200F
+  paste-debris names what copying leaves and deleting cannot change, here a direction mark that
+  repeats the one before it; it is a repair, never a class a field admits. The mark itself is
+  direction-marks', which still judges it when paste-debris is not repaired.
+
+emoji styled-alphanumerics 24C2 3297 3299 1F201..1F202 1F21A 1F22F 1F232..1F23A 1F250..1F251
+  Squared and circled letters and ideographs that are also emoji. As compatibility characters
+  they compare differently from the plain letter or ideograph whatever their presentation, so a
+  field that permits emoji but refuses styled letters for matching still refuses them.
+
+invisibles paste-debris 200B..200C 2060 FEFF
+  paste-debris names the invisible characters copying leaves where deleting them cannot change
+  what the text says; it is a repair that runs before the check, never a class a field admits.
+  invisibles judges whatever is left, and the same characters wherever paste-debris is not
+  repaired.
+
+line-breaks nonstandard-separators 2028..2029
+  LINE SEPARATOR and PARAGRAPH SEPARATOR break lines, and most software does not read them as
+  line ends, which is nonstandard-separators' hazard; a multiline field still refuses them.
+
+line-breaks source-controls 000B..000D 0085
+  As for controls-except-lf and line-breaks.
+
+paste-debris soft-hyphens 00AD
+  A soft hyphen that repeats the one before it: as for direction-marks and paste-debris.

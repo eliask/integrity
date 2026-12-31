@@ -626,7 +626,7 @@ fn report_headlines_and_json_match_golden_output() {
     for (args, file, name) in [
         (&["--detail"][..], "arabic.input", "arabic"),
         (
-            &["--detail", "--reject", "bidi-controls"][..],
+            &["--detail", "--reject", "direction-overrides"][..],
             "bidi.input",
             "bidi",
         ),
@@ -918,13 +918,13 @@ fn inspect_reviews_what_deserves_attention_with_original_ranges() {
     );
 }
 
-/// `target code-bidi` is gone; rejecting `bidi-controls` refuses literal direction controls in
-/// source code, balanced isolates included, and passes escape spellings.
+/// `target code-bidi` is gone; rejecting `direction-isolates` refuses literal isolates in source
+/// code, balanced ones included, and passes escape spellings.
 #[test]
-fn rejecting_bidi_controls_refuses_literal_controls_including_balanced_isolates() {
+fn rejecting_direction_isolates_refuses_balanced_isolates() {
     let balanced = "let s = \"\u{2066}abc\u{2069}\";".as_bytes();
     let output = pipe(
-        &["--reject", "bidi-controls", "-", "--format=json"],
+        &["--reject", "direction-isolates", "-", "--format=json"],
         balanced,
     );
     assert_eq!(output.status.code(), Some(1));
@@ -932,7 +932,7 @@ fn rejecting_bidi_controls_refuses_literal_controls_including_balanced_isolates(
     assert_eq!(report.field("operation").text(), "admit");
     assert_eq!(
         report.field("label").text(),
-        "Selected checks (rejects bidi-controls)"
+        "Selected checks (rejects direction-isolates)"
     );
     assert_eq!(report.field("outcome").text(), "refuse");
     assert_eq!(
@@ -943,15 +943,13 @@ fn rejecting_bidi_controls_refuses_literal_controls_including_balanced_isolates(
             .num(),
         2
     );
-    assert!(
-        violations(&report).iter().all(|violation| {
-            violation.field("reason").field("rule").text() == "bidi-controls@1"
-        })
-    );
+    assert!(violations(&report).iter().all(|violation| {
+        violation.field("reason").field("rule").text() == "direction-isolates@1"
+    }));
 
     let escaped = br#"let s = "\u{202E}abc";"#;
     let output = pipe(
-        &["--reject", "bidi-controls", "-", "--format=json"],
+        &["--reject", "direction-overrides", "-", "--format=json"],
         escaped,
     );
     assert_eq!(output.status.code(), Some(0));
@@ -1519,7 +1517,10 @@ fn findings_bound_each_list_and_a_capped_list_reads_truncated() {
 #[test]
 fn reports_keep_the_first_violation_at_zero_findings() {
     for (args, input) in [
-        (&["--reject", "bidi-controls"][..], "a\u{202E}b".as_bytes()),
+        (
+            &["--reject", "direction-overrides"][..],
+            "a\u{202E}b".as_bytes(),
+        ),
         (&["--reject", "controls"][..], b"a\x01b"),
         (&["--limit", "bytes=1"][..], b"ab"),
     ] {
@@ -1958,7 +1959,7 @@ fn help_pages_cover_each_operation_with_examples_that_parse() {
         })
         .collect();
     for (id, title) in [
-        ("bidi-controls", "Direction controls"),
+        ("direction-overrides", "Direction overrides"),
         ("paste-debris", "Hidden paste characters"),
         ("prose", "Multiline prose"),
         ("latin-text", "Latin text"),
@@ -2299,7 +2300,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
             "--findings",
             "200",
             "--reject",
-            "bidi-controls",
+            "direction-overrides",
             "-",
         ],
         many.as_bytes(),
@@ -2316,7 +2317,7 @@ fn reports_say_what_they_count_and_what_left_entries_out() {
             "--findings",
             "10",
             "--reject",
-            "bidi-controls",
+            "direction-overrides",
             "-",
         ],
         many.as_bytes(),
@@ -3076,7 +3077,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
             "--reject",
             "controls",
             "--reject",
-            "bidi-controls",
+            "direction-overrides",
             "--range",
             "2..5",
             "--full-source",
@@ -3091,11 +3092,11 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     assert!(!ref_out.stdout.contains(&0x07));
     assert_eq!(
         text(&ref_out),
-        "<stdin>: explain: refused (controls matched U+0007 BELL at bytes 1..2) | Selected checks (rejects bidi-controls, rejects \
-         controls)\n\
-         \x20 refused: 2 places (rule matches: bidi-controls 1; controls 1)\n\
+        "<stdin>: explain: refused (controls matched U+0007 BELL at bytes 1..2) | Selected checks (rejects controls, rejects \
+         direction-overrides)\n\
+         \x20 refused: 2 places (rule matches: direction-overrides 1; controls 1)\n\
          \x20 range    [2..5)  hex: E2 80 AE  \"\\u{202E}\"\n\
-         \x20 place    [2..5)  bidi-controls matched U+202E RIGHT-TO-LEFT OVERRIDE [in range]\n\
+         \x20 place    [2..5)  direction-overrides matched U+202E RIGHT-TO-LEFT OVERRIDE [in range]\n\
          \x20          original hex: E2 80 AE\n\
          \x20 1 place outside --range\n\
          \x20 Refused value at the candidate check  a\\u{0007}\\u{202E}b\n\
@@ -3108,7 +3109,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
             "--reject",
             "controls",
             "--reject",
-            "bidi-controls",
+            "direction-overrides",
             "--format=json",
         ],
         hostile,
@@ -3133,7 +3134,7 @@ fn explain_reports_pass_repairs_no_single_interval_refuse_and_stops() {
     );
     assert_eq!(
         listed.get(1).unwrap().field("reason").field("rule").text(),
-        "bidi-controls@1"
+        "direction-overrides@1"
     );
     assert_eq!(
         listed
@@ -3585,9 +3586,9 @@ fn several_inputs_each_get_a_result_and_the_batch_exits_by_precedence() {
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output),
-        "bidi.rs: source: refused: 1 place (rule matches: bidi-controls 1; invisibles 1)\n  \
+        "bidi.rs: source: refused: 1 place\n  \
          Review of the original input: 1 warning (run text-inspect bidi.rs).\n\
-         bidi.rs:1:10: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
+         bidi.rs:1:10: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
          to preview a cleaning: text-inspect clean --policy source --remove direction-controls \
          bidi.rs\n\
          checked 3 inputs: 1 refused, 1 unreadable, 1 passed\n"
@@ -3738,7 +3739,7 @@ fn github_annotations_escape_their_syntax_and_name_unreadable_inputs() {
     assert_eq!(
         text(&output),
         format!(
-            "::error file=a%2Cb%3Ac%25.rs,line=2,col=1,title=bidi-controls invisibles::U+202E \
+            "::error file=a%2Cb%3Ac%25.rs,line=2,col=1,title=direction-overrides::U+202E \
              RIGHT-TO-LEFT OVERRIDE; to preview a cleaning: text-inspect clean --policy source \
              --remove direction-controls 'a,b:c%25.rs'\n\
              ::error file=missing.rs::cannot read \"missing.rs\" ({})\n\
@@ -3820,7 +3821,7 @@ fn github_annotations_say_what_they_left_out_and_keep_every_status() {
     assert_eq!(code, Some(1));
     assert!(
         out.ends_with(
-            "::warning file=many.rs,title=text-inspect::936 further rule matches not listed (a \
+            "::warning file=many.rs,title=text-inspect::436 further rule matches not listed (a \
              refusal keeps its first 64)\n"
         ),
         "{out}"
@@ -3857,7 +3858,7 @@ fn github_annotations_say_what_they_left_out_and_keep_every_status() {
     assert_eq!(code, Some(1));
     assert_eq!(
         out,
-        "::error file=new.rs,line=1,col=2,title=bidi-controls invisibles::U+202E \
+        "::error file=new.rs,line=1,col=2,title=direction-overrides::U+202E \
          RIGHT-TO-LEFT OVERRIDE; to preview a cleaning: text-inspect clean --policy source \
          --remove direction-controls new.rs\n"
     );
@@ -4101,11 +4102,14 @@ fn caps_each_mean_one_thing_and_a_check_is_not_charged_for_a_copy() {
 #[test]
 fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
     let line = format!("{}\u{202E}{}\n", "a".repeat(300), "b".repeat(300));
-    let detail = pipe(&["--reject", "bidi-controls", "--detail"], line.as_bytes());
+    let detail = pipe(
+        &["--reject", "direction-overrides", "--detail"],
+        line.as_bytes(),
+    );
     let report = text(&detail);
     assert!(
         report.contains(&format!(
-            "<stdin>:1:301: error[bidi-controls]: U+202E RIGHT-TO-LEFT OVERRIDE\n    ...{}[[\\u{{202E}}]]{}...\n",
+            "<stdin>:1:301: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE\n    ...{}[[\\u{{202E}}]]{}...\n",
             "a".repeat(60),
             "b".repeat(60)
         )),
@@ -4113,14 +4117,14 @@ fn detail_shows_bounded_excerpts_and_full_source_the_whole_input() {
     );
     assert!(
         report.contains(
-            "    what to do: Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it."
+            "    what to do: Remove the override: right-to-left text displays correctly without it."
         ),
         "{report}"
     );
     // The excerpt is bounded; the rest is the headline, the advice and the clean preview line.
     assert!(report.len() < 800, "{report}");
     let full = pipe(
-        &["--reject", "bidi-controls", "--full-source"],
+        &["--reject", "direction-overrides", "--full-source"],
         line.as_bytes(),
     );
     assert!(text(&full).contains(&format!("  Source \"-\"  {}", "a".repeat(300))));
@@ -4174,7 +4178,7 @@ fn final_newline_reports_missing_extra_and_unusual_endings_apart() {
             .args([
                 option.as_str(),
                 "--policy-string",
-                "any:bidi-controls=reject",
+                "any:direction-overrides=reject",
                 "--format=json",
                 file,
             ])
@@ -5977,7 +5981,7 @@ fn the_hint_covers_every_occurrence_past_the_violations_a_refusal_keeps() {
         hint,
         [
             "  Review of the original input: 73 warnings (run text-inspect -).",
-            "  10 further rule matches not listed (a refusal keeps its first 64)",
+            "  9 further rule matches not listed (a refusal keeps its first 64)",
             "  to preview a cleaning, give the same text on standard input to: text-inspect clean \
              --policy prose --remove direction-controls --replace U+0003=SPACE --replace \
              U+000C=SPACE -",
@@ -6427,7 +6431,7 @@ fn changed_lines_report_and_fail_only_what_the_diff_adds() {
         text(&out),
         "a.rs: source: refused: 1 place on the changed lines; 1 on other lines\n  \
          Review of the original input: 2 warnings (run text-inspect a.rs).\n\
-         a.rs:3:2: error[bidi-controls, invisibles]: U+202E RIGHT-TO-LEFT OVERRIDE\n\
+         a.rs:3:2: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE\n\
          \x20 to preview a cleaning: text-inspect clean --policy source --remove direction-controls --remove unexpected-invisibles a.rs\n\
          b.rs: source: refused: 1 place on the changed lines\n  \
          Review of the original input: 1 warning (run text-inspect b.rs).\n\
@@ -6875,11 +6879,11 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
     assert_eq!(runs[0].field("columnKind").text(), "unicodeCodePoints");
     let results = runs[0].field("results").list();
     assert_eq!(results.len(), 2);
-    assert_eq!(results[0].field("ruleId").text(), "bidi-controls@1");
+    assert_eq!(results[0].field("ruleId").text(), "direction-overrides@1");
     assert_eq!(results[0].field("level").text(), "error");
     assert_eq!(
         results[0].field("message").field("text").text(),
-        "U+202E RIGHT-TO-LEFT OVERRIDE (also invisibles); to preview a cleaning: text-inspect \
+        "U+202E RIGHT-TO-LEFT OVERRIDE; to preview a cleaning: text-inspect \
          clean --policy source --remove direction-controls bidi.rs"
     );
     let location = &results[0].field("locations").list()[0].field("physicalLocation");
@@ -6911,7 +6915,7 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
     // A code-scanning viewer explains each rule the results name, in the catalogue's words.
     let rules = runs[0].field("tool").field("driver").field("rules").list();
     assert_eq!(rules.len(), 2);
-    assert_eq!(rules[0].field("id").text(), "bidi-controls@1");
+    assert_eq!(rules[0].field("id").text(), "direction-overrides@1");
     assert_eq!(rules[1].field("id").text(), "review-warnings");
     assert!(
         rules[0]
@@ -6941,9 +6945,9 @@ fn sarif_colour_and_line_endings_are_serializations_of_the_same_results() {
     let colour = run(&["--color", "always", "--policy", "source", "bidi.rs"]);
     assert!(
         text(&colour).starts_with(
-            "bidi.rs: source: \x1b[1;31mrefused\x1b[0m: 1 place (rule matches: bidi-controls 1; invisibles 1)\n  \
+            "bidi.rs: source: \x1b[1;31mrefused\x1b[0m: 1 place\n  \
              Review of the original input: 1 warning (run text-inspect bidi.rs).\n\
-             bidi.rs:1:2: \x1b[1;31merror\x1b[0m[bidi-controls, invisibles]:"
+             bidi.rs:1:2: \x1b[1;31merror\x1b[0m[direction-overrides]:"
         ),
         "{}",
         shown(&colour)
@@ -7100,10 +7104,17 @@ fn line_endings_crlf_respects_policy_bytes_limit() {
 
 #[test]
 fn policy_json_counts_places_in_its_own_view_with_their_script() {
-    // One override is two rule matches in the proof record and one place in the view.
+    // A tab at the end of a line is two rule matches in the proof record and one place in the
+    // view.
     let trojan = pipe(
-        &["--policy", "source", "--format", "json", "-"],
-        "let a = \"x\u{202E}y\";\n".as_bytes(),
+        &[
+            "--policy-string",
+            "any:controls-except-lf=reject,line-end-whitespace=reject",
+            "--format",
+            "json",
+            "-",
+        ],
+        "let a = 1;\t\n".as_bytes(),
     );
     let report = Json::parse(&trojan.stdout);
     assert_eq!(violations(&report).len(), 2);
@@ -7113,11 +7124,8 @@ fn policy_json_counts_places_in_its_own_view_with_their_script() {
     assert_eq!(place.field("line").num(), 1);
     assert_eq!(place.field("column").num(), 11);
     let rules: Vec<&str> = place.field("rules").list().iter().map(Json::text).collect();
-    assert_eq!(rules, ["bidi-controls@1", "invisibles@1"]);
-    assert_eq!(
-        place.field("message").text(),
-        "U+202E RIGHT-TO-LEFT OVERRIDE"
-    );
+    assert_eq!(rules, ["controls-except-lf@1", "line-end-whitespace@1"]);
+    assert_eq!(place.field("message").text(), "U+0009 CHARACTER TABULATION");
     // Characters outside the repertoire are one place each, with their script.
     let hindi = pipe(
         &[
@@ -8369,14 +8377,15 @@ fn policy_pass_and_refusal_carry_review_note_with_reasons_in_json_jsonl_and_sari
 
 #[test]
 fn archival_audit_policy_pin_refuses_shy_and_mixed_script_eu_and_passes_finnish() {
-    const PIN: &str = "tp1:u18.0r1:latin-text@1:bidi-controls@1=reject,\
-        controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-marks@1=reject,\
-        excessive-marks@1=reject,ideographic-space@1=reject,invisibles@1=reject,\
-        line-end-whitespace@1=repair,\
-        mixed-script-words@1=reject,non-nfc@1=repair,nonstandard-separators@1=reject,\
-        object-replacements@1=reject,paste-debris@1=reject,private-use@1=reject,\
-        replacement-characters@1=reject,soft-hyphens@1=reject,tag-payloads@1=reject,\
-        unassigned@1=reject,word-joiners@1=reject:334adb585af9a301";
+    const PIN: &str = "tp1:u18.0r1:latin-text@1:\
+        controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,\
+        direction-embeddings@1=reject,direction-isolates@1=reject,direction-marks@1=reject,\
+        direction-overrides@1=reject,excessive-marks@1=reject,ideographic-space@1=reject,\
+        invisibles@1=reject,line-end-whitespace@1=repair,mixed-script-words@1=reject,\
+        non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,\
+        paste-debris@1=reject,private-use@1=reject,replacement-characters@1=reject,\
+        soft-hyphens@1=reject,tag-payloads@1=reject,unassigned@1=reject,\
+        word-joiners@1=reject:2f4d6c4eeb74a2d4";
 
     let printed = text(&pipe(
         &[
@@ -8440,6 +8449,14 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
         .encode_utf16()
         .flat_map(u16::to_be_bytes)
         .collect();
+    // A TrueType font's first bytes read as UTF-16BE, and so do ASCII letters beside NUL bytes
+    // with one unit of two NUL bytes; each decodes to U+0000, which no text holds.
+    let mut font: Vec<u8> = vec![0, 1, 0, 0, 0, 0x0D, 0, 0x80, 0, 3, 0, b'P'];
+    font.extend(b"GDEF".iter().flat_map(|&b| [0, b]));
+    let nul16: Vec<u8> = "header\0body\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
     let dir = scratch(
         "skip-binary-8000",
         &[
@@ -8448,6 +8465,8 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
             ("big_nul.bin", &big_nul),
             ("utf16le.txt", utf16le),
             ("utf16be.c", &utf16be),
+            ("font.ttf", &font),
+            ("nul16.bin", &nul16),
         ],
     );
     std::fs::create_dir(dir.join("sub")).unwrap();
@@ -8515,7 +8534,7 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
     let ru16 = run(&["--skip-binary", "--policy", "source", "utf16be.c"]);
     assert_eq!(ru16.status.code(), Some(1), "{}", text(&ru16));
     assert!(
-        text(&ru16).contains("utf16be.c:1:12: error[bidi-controls, invisibles]: U+202E")
+        text(&ru16).contains("utf16be.c:1:12: error[direction-overrides]: U+202E")
             && text(&ru16).contains("text-inspect clean --policy source --encoding utf16be"),
         "{}",
         text(&ru16)
@@ -8535,6 +8554,22 @@ fn skip_binary_probes_first_8000_bytes_for_nul() {
         .output()
         .unwrap();
     assert_eq!(piped.status.code(), Some(1), "{}", text(&piped));
+    // Binary data whose first bytes look like UTF-16 is skipped, with no UTF-16 hint.
+    for (name, at) in [("font.ttf", 0), ("nul16.bin", 1)] {
+        let out = run(&[
+            "--skip-binary",
+            "--policy",
+            "source",
+            "--format",
+            "json",
+            name,
+        ]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+        assert_eq!(
+            Json::parse(&out.stdout).field("skipped").text(),
+            format!("not text (a NUL byte at byte {at})")
+        );
+    }
 
     // Non-regular entry (directory) stays skipped.
     let rdir = run(&[
@@ -8859,10 +8894,7 @@ fn refusal_text_output_adds_separate_review_line_after_causal_headline() {
     let one = run(&["--policy", "source", "one.txt"]);
     assert_eq!(one.status.code(), Some(1), "{}", text(&one));
     let one_lines: Vec<&str> = text(&one).lines().collect();
-    assert_eq!(
-        one_lines[0],
-        "one.txt: source: refused: 1 place (rule matches: bidi-controls 1; invisibles 1)"
-    );
+    assert_eq!(one_lines[0], "one.txt: source: refused: 1 place");
     assert_eq!(
         one_lines[1],
         "  Review of the original input: 1 warning (run text-inspect one.txt)."
@@ -8873,10 +8905,7 @@ fn refusal_text_output_adds_separate_review_line_after_causal_headline() {
     let two = run(&["--policy", "source", "two.txt"]);
     assert_eq!(two.status.code(), Some(1), "{}", text(&two));
     let two_lines: Vec<&str> = text(&two).lines().collect();
-    assert_eq!(
-        two_lines[0],
-        "two.txt: source: refused: 1 place (rule matches: bidi-controls 1; invisibles 1)"
-    );
+    assert_eq!(two_lines[0], "two.txt: source: refused: 1 place");
     assert_eq!(
         two_lines[1],
         "  Review of the original input: 2 warnings (run text-inspect two.txt)."
@@ -9149,7 +9178,7 @@ fn naming_1b_floating_inputs_exact_outputs_edition_resolution_sarif_and_bom_stri
         .list();
     let bidi_rule = bidi_rules
         .iter()
-        .find(|r| r.field("id").text() == "bidi-controls@1")
+        .find(|r| r.field("id").text() == "direction-overrides@1")
         .unwrap();
     assert!(
         bidi_rule
@@ -9340,10 +9369,10 @@ fn changed_lines_check_what_a_rename_or_a_binary_entry_carries() {
         "src/evil.rs:2:2: error[direction-marks]: U+200F RIGHT-TO-LEFT MARK\n",
         "src/evil.rs: every line checked: renamed from \"fixtures/top.txt\", which .text-policy \
          line 2 (fixtures/** skip) leaves out\n",
-        "deps.lock:1:6: error[bidi-controls, invisibles]: U+202E",
+        "deps.lock:1:6: error[direction-overrides]: U+202E",
         "deps.lock: every line checked: git diff records it as binary, so it has no lines, and \
          it reads as text\n",
-        "u16.c:1:12: error[bidi-controls, invisibles]: U+202E",
+        "u16.c:1:12: error[direction-overrides]: U+202E",
         "nul.c: not checked: not text (a NUL byte at byte 1)\n",
     ] {
         assert!(text(&out).contains(line), "{line}\n{}", shown(&out));
@@ -9443,7 +9472,7 @@ fn a_policy_check_refuses_a_name_it_refuses() {
     assert!(
         text(&out).starts_with(
             "x\\u{202E}txt.rs: source: refused: the file name holds U+202E RIGHT-TO-LEFT \
-             OVERRIDE (bidi-controls); rename the file, or give its path a line in .text-policy\n\
+             OVERRIDE (direction-overrides); rename the file, or give its path a line in .text-policy\n\
              x\\u{202E}txt.rs: source: refused: 1 place\n"
         ),
         "{}",

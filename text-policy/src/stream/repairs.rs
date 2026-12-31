@@ -2955,7 +2955,14 @@ impl StreamingSegCheck {
                         return Ok(());
                     }
                 }
-                self.resolve_right_edge(edge, n, Some((at, old)), acct, &mut *on_conflict)?;
+                // The boundary before a U+200C is not compared: the non-joiner acts on the
+                // characters on either side of it, whichever cluster holds it.
+                let compared = if ch == '\u{200C}' {
+                    edge.old_at_edge.unwrap_or(true)
+                } else {
+                    n
+                };
+                self.resolve_right_edge(edge, compared, Some((at, old)), acct, &mut *on_conflict)?;
                 if self.stopped {
                     return Ok(());
                 }
@@ -2979,8 +2986,10 @@ impl StreamingSegCheck {
                 return Ok(());
             }
             // Left-edge and interior check: never suppressed by `shortens_cluster`, and always
-            // uses the current `before` / `after` cluster metadata.
+            // uses the current `before` / `after` cluster metadata. The boundary before a U+200C
+            // is not compared, as above.
             if old != new
+                && ch != '\u{200C}'
                 && at >= self.reported_until
                 && self.pending_before.is_none()
                 && self.pending_after.is_none()

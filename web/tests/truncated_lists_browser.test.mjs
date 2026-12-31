@@ -87,7 +87,7 @@ test("lists cut at the report limits say they are incomplete", async () => {
       return cdp.evaluate(READ_PAGE);
     };
 
-    // 300 right-to-left overrides, each refused by two rules: 600 violations, more than the 64 a
+    // 300 right-to-left overrides, each refused by direction-overrides: 300 violations, more than the 64 a
     // refusal keeps, and 300 special characters, more than the 256 the page asks for. The counts
     // per rule are exact, so the rule list is whole.
     const refused = await check("a\u202E".repeat(300), "Refused as pasted", "refused");
@@ -97,7 +97,7 @@ test("lists cut at the report limits say they are incomplete", async () => {
     assert.equal(refused.scope, SCOPE);
     assert.equal(
       refused.violationsNote,
-      "This text has 600 rule matches against the policy (one place can match several rules); the page lists the first 64.",
+      "This text has 300 rule matches against the policy (one place can match several rules); the page lists the first 64.",
     );
     assert.equal(
       refused.decisionNote,

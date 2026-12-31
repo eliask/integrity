@@ -2,13 +2,13 @@
   "schema": 10,
   "operation": "admit",
   "edition": "u18.0r1",
-  "label": "Selected checks (rejects bidi-controls)",
+  "label": "Selected checks (rejects direction-overrides)",
   "outcome": "refuse",
   "exit": 1,
   "path": "bidi.input",
   "policy": {
     "edition": "u18.0r1",
-    "policy_string": "tp1:u18.0r1:any:bidi-controls@1=reject:2eedf1fe808bf648",
+    "policy_string": "tp1:u18.0r1:any:direction-overrides@1=reject:a39fc65a0b45bfc1",
     "semantics": "core@1",
     "edition_digest": "89a772f732d54cee75484d0534adf822bf7bac1f7a8fbeddde61163a6c9f86de",
     "unicode": "18.0.0",
@@ -19,7 +19,7 @@
     },
     "rules": [
       {
-        "id": "bidi-controls@1",
+        "id": "direction-overrides@1",
         "action": "reject"
       }
     ],
@@ -40,7 +40,7 @@
         "count": 1,
         "subject": {
           "kind": "rule",
-          "rule": "bidi-controls@1"
+          "rule": "direction-overrides@1"
         }
       }
     ],
@@ -82,7 +82,7 @@
               "name": "RIGHT-TO-LEFT OVERRIDE",
               "scalar": 8238
             },
-            "rule": "bidi-controls@1"
+            "rule": "direction-overrides@1"
           }
         }
       ],
@@ -104,7 +104,7 @@
         },
         "message": "U+202E RIGHT-TO-LEFT OVERRIDE",
         "rules": [
-          "bidi-controls@1"
+          "direction-overrides@1"
         ],
         "script": "Common"
       }

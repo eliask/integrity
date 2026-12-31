@@ -621,7 +621,7 @@ fn independent_rule_matches(rule: RuleId, input: &str) -> Vec<(Range<usize>, Mat
         }
         return out;
     }
-    if rule == RuleId::BIDI_CONTROLS {
+    if rule == RuleId::DIRECTION_OVERRIDES {
         return scalar_findings(|c| {
             Edition::U18.classes(c).contains(Class::BidiControl)
                 && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}')
@@ -1083,7 +1083,7 @@ fn reference_single_field_matches_compiled_evaluator() {
             .action(RuleId::OUTER_WHITESPACE, Action::Repair)
             .action(RuleId::NON_NFC, Action::Repair)
             .action(RuleId::TAG_PAYLOADS, Action::Reject)
-            .action(RuleId::BIDI_CONTROLS, Action::Reject)
+            .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
             .action(RuleId::INVISIBLES, Action::Reject)
             .action(RuleId::CONTROLS, Action::Reject)
             .action(RuleId::STYLED_ALPHANUMERICS, Action::Reject)
@@ -1172,15 +1172,15 @@ fn violations_follow_source_position_and_catalogue_order_not_builder_order() {
     }
 
     for rules in [
-        [RuleId::CONTROLS, RuleId::BIDI_CONTROLS],
-        [RuleId::BIDI_CONTROLS, RuleId::CONTROLS],
+        [RuleId::CONTROLS, RuleId::DIRECTION_OVERRIDES],
+        [RuleId::DIRECTION_OVERRIDES, RuleId::CONTROLS],
     ] {
         let profile = unrestricted_policy(rules.map(|rule| (rule, Action::Reject)));
         let refused = refuse(&profile, "\0\u{202E}x");
         assert_eq!(refused.at(), CheckPoint::Candidate);
         assert_eq!(
             witnesses(&refused),
-            ["controls E[0,1)", "bidi-controls E[1,4)"]
+            ["controls E[0,1)", "direction-overrides E[1,4)"]
         );
     }
 }
@@ -1510,14 +1510,14 @@ fn mandatory_refusal_evidence_precedes_optional_reporting() {
     let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::CR, Action::Repair)
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .build()
         .unwrap();
 
     let input = "\r\u{202E}";
     let full = refuse(&profile, input);
     assert_eq!(full.at(), CheckPoint::Candidate);
-    assert_eq!(witnesses(&full), ["bidi-controls E[1,4)"]);
+    assert_eq!(witnesses(&full), ["direction-overrides E[1,4)"]);
     assert_eq!(full.diagnostic().unwrap().text(), "\n\u{202E}");
 
     // At the smallest storage cap that decides without the refused text, asking for it changes
@@ -1899,20 +1899,19 @@ fn policy_builder_rejects_unsupported_actions() {
 fn matches_at_one_span_follow_catalogue_order_whatever_the_detail_kept() {
     let profile = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
-        .action(RuleId::INVISIBLES, Action::Reject)
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::PASTE_DEBRIS, Action::Reject)
         .action(RuleId::INVISIBLES, Action::Reject)
         .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .unwrap();
-    let refused = refuse(&profile, "\u{2067}");
+    let refused = refuse(&profile, "\u{200B}");
     assert_eq!(refused.at(), CheckPoint::Candidate);
     assert_eq!(
         witnesses(&refused),
-        ["bidi-controls E[0,3)", "invisibles E[0,3)"]
+        ["invisibles E[0,3)", "paste-debris E[0,3)"]
     );
     // Without the refused text the violations are the same.
-    let without = refuse_with(&profile, "\u{2067}", &FULL);
+    let without = refuse_with(&profile, "\u{200B}", &FULL);
     assert_eq!(without.diagnostic(), None);
     assert_eq!(without.violations(), refused.violations());
 
@@ -1959,13 +1958,13 @@ fn scalar_rules_report_distinct_findings() {
         }
     }
 
-    assert!(eval_rule(RuleId::BIDI_CONTROLS, "שלום سلام").is_ok());
+    assert!(eval_rule(RuleId::DIRECTION_OVERRIDES, "שלום سلام").is_ok());
     assert_eq!(
-        eval_rule(RuleId::BIDI_CONTROLS, "é\u{2067}سلام"),
+        eval_rule(RuleId::DIRECTION_ISOLATES, "é\u{2067}سلام"),
         Err(vec![(
             exact(2, 5),
             Reason::Rule {
-                id: RuleId::BIDI_CONTROLS,
+                id: RuleId::DIRECTION_ISOLATES,
                 kind: scalar_kind('\u{2067}'),
             }
         )])
@@ -2145,6 +2144,8 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
         "क्\u{200D}ष",
         "क्\u{200C}ष",
         "\u{094D}\u{200D}",
+        // Tag payloads are tag-payloads', so a flag's payload without its cancel tag passes.
+        &flag[..flag.len() - 4],
     ] {
         assert!(passes(&profile, draft), "{draft:?}");
     }
@@ -2209,11 +2210,12 @@ fn invisibles_respect_complete_emoji_and_joining_context() {
             scalar_kind('\u{E0001}'),
         ),
         ("\u{E007F}", 0..4, scalar_kind('\u{E007F}')),
-        (&flag[..flag.len() - 4], 4..24, MatchKind::TagPayload),
+        // Tag payloads are tag-payloads' alone; outside a valid flag the cancel tag is
+        // invisible.
         (
             "🏴\u{E007A}\u{E007A}\u{E007F}",
-            4..12,
-            MatchKind::TagPayload,
+            12..16,
+            scalar_kind('\u{E007F}'),
         ),
     ] {
         let refused = refuse(&profile, draft);
@@ -3812,7 +3814,7 @@ fn nfc_can_break_a_joiner_or_word_break_exemption_so_the_output_is_checked_again
 fn direction_marks_match_everywhere_and_repair_by_removal() {
     let marks = unrestricted_policy([(RuleId::DIRECTION_MARKS, Action::Reject)]);
     let repair = unrestricted_policy([(RuleId::DIRECTION_MARKS, Action::Repair)]);
-    let bidi = unrestricted_policy([(RuleId::BIDI_CONTROLS, Action::Reject)]);
+    let bidi = unrestricted_policy([(RuleId::DIRECTION_OVERRIDES, Action::Reject)]);
     let invisibles = unrestricted_policy([(RuleId::INVISIBLES, Action::Reject)]);
     for mark in ['\u{200E}', '\u{200F}', '\u{061C}'] {
         // At either edge: a leading mark can turn a viewer's paragraph around.
@@ -3991,12 +3993,12 @@ fn object_replacements_width_forms_and_source_controls_match_their_scalars() {
         }
     }
 
-    // Every <wide> and <narrow> form but U+3000.
+    // Every <wide> and <narrow> form but U+3000 and U+FFA0, the invisible halfwidth Hangul
+    // filler, which is invisibles'.
     let width = unrestricted_policy([(RuleId::WIDTH_FORMS, Action::Reject)]);
     assert!(passes(&width, "\u{5C71}\u{7530}\u{3000}\u{592A}\u{90CE}"));
     for scalar in [
-        '\u{FF01}', '\u{FF21}', '\u{FF5E}', '\u{FF71}', '\u{FF9E}', '\u{FFA0}', '\u{FFE0}',
-        '\u{FFEE}',
+        '\u{FF01}', '\u{FF21}', '\u{FF5E}', '\u{FF71}', '\u{FF9E}', '\u{FFE0}', '\u{FFEE}',
     ] {
         let text = format!("a{scalar}");
         assert_rule_refusal(
@@ -4008,7 +4010,7 @@ fn object_replacements_width_forms_and_source_controls_match_their_scalars() {
             &text,
         );
     }
-    for scalar in ['\u{FF00}', '\u{FFEF}', '\u{2460}', '\u{FB01}'] {
+    for scalar in ['\u{FF00}', '\u{FFA0}', '\u{FFEF}', '\u{2460}', '\u{FB01}'] {
         assert!(passes(&width, format!("a{scalar}").as_str()), "{scalar:?}");
     }
 }
@@ -4033,7 +4035,7 @@ fn source_preset_changes_nothing_and_refuses_hidden_and_terminal_characters() {
         assert!(accepted.repairs().is_empty());
     }
     for (text, refused) in [
-        ("x = \"\u{202E}admin\"", "bidi-controls E[5,8)"),
+        ("x = \"\u{202E}admin\"", "direction-overrides E[5,8)"),
         ("user\u{200B} = 1", "invisibles E[4,7)"),
         ("x\u{E0061}\u{E0062}", "tag-payloads E[1,9)"),
         ("print(\"\u{001B}[31m\")", "source-controls E[7,8)"),
@@ -4425,6 +4427,64 @@ fn label_keeps_a_no_break_space_that_carries_a_mark() {
     assert_eq!(
         accept(&prose, "a\u{00A0}\u{0301}\n").as_str(),
         "a\u{00A0}\u{0301}\n"
+    );
+}
+
+/// A permit on one direction-control rule admits exactly its characters, under a writing-system
+/// repertoire too: the repertoire leaves them to the rules, and the other two rules still refuse
+/// theirs.
+#[test]
+fn permitting_embeddings_admits_embeddings_and_nothing_else() {
+    for preset in [PresetId::LABEL, PresetId::SOURCE] {
+        let policy = PolicyBuilder::new(Edition::U18)
+            .preset(preset)
+            .repertoire(Repertoire::packs(PackSet::single(PackId::LATIN_TEXT)))
+            .action(RuleId::DIRECTION_EMBEDDINGS, Action::Permit)
+            .build()
+            .unwrap();
+        assert!(passes(&policy, "abc \u{202B}x\u{202C}"), "{preset}");
+        assert_eq!(
+            witnesses(&refuse(&policy, "abc \u{202E}x")),
+            ["direction-overrides E[4,7)"],
+            "{preset}"
+        );
+        assert_eq!(
+            witnesses(&refuse(&policy, "abc \u{2067}x\u{2069}")),
+            ["direction-isolates E[4,7)", "direction-isolates E[8,11)"],
+            "{preset}"
+        );
+    }
+}
+
+/// A repair that moves a U+200C into the cluster before it changes nothing a reader sees, so it
+/// is no grapheme conflict: under `label` a stray non-joiner after a tab or a soft hyphen is
+/// judged as if the tab or soft hyphen had not been there.
+#[test]
+fn a_non_joiner_after_a_repaired_tab_or_soft_hyphen_is_judged_where_it_lands() {
+    let label = PolicyBuilder::new(Edition::U18)
+        .preset(PresetId::LABEL)
+        .build()
+        .unwrap();
+    // Beside the space the tab became, it is paste debris and removed.
+    assert_eq!(accept(&label, "ab\t\u{200C}cd").as_str(), "ab cd");
+    // Between Persian letters once the soft hyphen is gone, it is the plural's non-joiner.
+    assert_eq!(
+        accept(
+            &label,
+            "\u{06A9}\u{0627}\u{0631}\u{00AD}\u{200C}\u{0647}\u{0627}"
+        )
+        .as_str(),
+        "\u{06A9}\u{0627}\u{0631}\u{200C}\u{0647}\u{0627}"
+    );
+    // Between Latin letters it is an invisible character with no role.
+    assert_eq!(
+        witnesses(&refuse(&label, "ab\u{00AD}\u{200C}cd")),
+        ["invisibles E[4,7)"]
+    );
+    // A repair that moves a visible mark to another letter still conflicts.
+    assert_eq!(
+        refuse(&label, "e\u{200B}\u{0301}x").at(),
+        CheckPoint::Repair(RuleId::PASTE_DEBRIS)
     );
 }
 

@@ -200,7 +200,7 @@ test("ABI metadata, editions, default options and wasm alloc(0)", async () => {
 });
 
 test("a refusal lists its violations in order and names their characters", () => {
-  const actions = { "bidi-controls@1": "reject", "space-variants@1": "reject" };
+  const actions = { "direction-overrides@1": "reject", "space-variants@1": "reject" };
   const options = tp.Options.forMaxInput(1024);
   const text = "a\u{A0}b\u{A0}c\u{202E}d";
   const [refused, plain] = withPolicy({ ...NO_RULES, actions }, (policy) => [
@@ -210,7 +210,7 @@ test("a refusal lists its violations in order and names their characters", () =>
   assert.equal(refused.outcome, OUTCOME_REFUSE);
   assert.deepEqual(refused.at, { stage: "candidate" });
   const nbsp = ["space-variants@1", 0xa0, "NO-BREAK SPACE", ["White_Space"]];
-  const rlo = ["bidi-controls@1", 0x202e, "RIGHT-TO-LEFT OVERRIDE", ["Cf", "Bidi_Control", "Default_Ignorable_Code_Point"]];
+  const rlo = ["direction-overrides@1", 0x202e, "RIGHT-TO-LEFT OVERRIDE", ["Cf", "Bidi_Control", "Default_Ignorable_Code_Point"]];
   // A JS string passes as UTF-16: each of these characters takes one code unit.
   assert.deepEqual(asRecord(refused.violations), {
     items: [
@@ -229,7 +229,7 @@ test("a refusal lists its violations in order and names their characters", () =>
   );
   assert.deepEqual([refused.violations.length, refused.violations.total, refused.violations.truncated], [3, 3, false]);
   assert.deepEqual(refused.counts, [
-    { count: 1, subject: { kind: "rule", rule: "bidi-controls@1" } },
+    { count: 1, subject: { kind: "rule", rule: "direction-overrides@1" } },
     { count: 2, subject: { kind: "rule", rule: "space-variants@1" } },
   ]);
   assert.deepEqual(refused.diagnostic, { at: { stage: "candidate" }, text });
@@ -340,9 +340,9 @@ test("inspect counts only the rules and packs it asks for", () => {
   const text = "a\u{202E}b\u{200B}c\u{430}";
   const matched = (result) =>
     result.features.map((f) => f.feature).filter((id) => id.startsWith("rule/") || id.startsWith("repertoire/"));
-  const listed = tp.inspect(EDITION_ID, text, options, { rules: ["bidi-controls@1"], packs: false });
-  assert.deepEqual(matched(listed), ["rule/bidi-controls@1"]);
-  const withPacks = matched(tp.inspect(EDITION_ID, text, options, { rules: ["bidi-controls@1"] }));
+  const listed = tp.inspect(EDITION_ID, text, options, { rules: ["direction-overrides@1"], packs: false });
+  assert.deepEqual(matched(listed), ["rule/direction-overrides@1"]);
+  const withPacks = matched(tp.inspect(EDITION_ID, text, options, { rules: ["direction-overrides@1"] }));
   assert.ok(withPacks.includes("repertoire/latin-text@1") && !withPacks.includes("rule/invisibles@1"));
   assert.ok(matched(tp.inspect(EDITION_ID, text, options)).includes("rule/invisibles@1"));
   assert.throws(
@@ -393,7 +393,7 @@ test("a JS string is located in the UTF-16 code units that slice it", () => {
   const options = tp.Options.forMaxInput(1024);
   // Two supplementary code points: four UTF-16 units.
   const astral = "\u{1D400}\u{1F600}";
-  const actions = { "space-variants@1": "reject", "bidi-controls@1": "reject" };
+  const actions = { "space-variants@1": "reject", "direction-overrides@1": "reject" };
   withPolicy({ ...NO_RULES, actions }, (policy) => {
     const text = `${astral}a\u{A0}b${astral}\u{202E}`;
     const spans = policy.admit(text, options).violations.map((item) => item.location.span);
@@ -562,7 +562,7 @@ test("every options object refuses a member it does not take with a TypeError, a
     invalid(`the Policy.build argument has no member "rules"; ${buildMembers}`),
   );
   withPolicy({ ...COMMONMARK, actions: { "line-end-whitespace@1": "permit" } }, (policy) => {
-    assert.ok(policy.policyString().endsWith(":b77d12ddfbd4cdbb"));
+    assert.ok(policy.policyString().endsWith(":00b1b4ff875f315f"));
   });
   assert.throws(
     () => tp.Policy.build({ ...COMMONMARK, limts: { graphemes: { max: 80 } } }),
@@ -801,8 +801,9 @@ test("a built policy round-trips through its pinned string, and dispose is idemp
     const pinned = policy.policyString();
     assert.equal(
       pinned.slice(0, pinned.lastIndexOf(":")),
-      `tp1:${EDITION_ID}:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,bytes=0..,` +
-        "controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject," +
+      `tp1:${EDITION_ID}:greek-text@1+latin-text@1:bom=strip,bytes=0..,` +
+        "controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject," +
+        "direction-isolates@1=reject,direction-overrides@1=reject,emoji@1=reject," +
         "excessive-marks@1=reject,graphemes=..80,ideographic-space@1=reject,invisibles@1=reject," +
         "non-nfc@1=repair," +
         "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject," +
@@ -1971,7 +1972,7 @@ test("too large to check names the resource, its maximum and the size", () => {
   } finally {
     comment.dispose();
   }
-  const rejecting = tp.Policy.build({ edition: EDITION_ID, actions: { "bidi-controls@1": "reject" } });
+  const rejecting = tp.Policy.build({ edition: EDITION_ID, actions: { "direction-overrides@1": "reject" } });
   try {
     assert.equal(rejecting.optionsForInput(4096).outputBytes, 6144);
   } finally {
@@ -2056,7 +2057,7 @@ test("a cleaning admits the proposed text, with ranges in the caller's units", (
 
 test("a refusal names its input's form and units, as a pass does", () => {
   const options = tp.Options.forMaxInput(1024);
-  withPolicy({ ...PROSE_STRIP, actions: { "bidi-controls@1": "reject" } }, (policy) => {
+  withPolicy({ ...PROSE_STRIP, actions: { "direction-overrides@1": "reject" } }, (policy) => {
     const text = "\u{FEFF}a\u{202E}b";
     const units = Array.from({ length: text.length }, (_, i) => text.charCodeAt(i));
     for (const [input, encoding, ingress, span] of [
@@ -2151,7 +2152,7 @@ test("without the experimental tier, admission works and the experimental calls 
   const caps = tp.Options.forMaxInput(1024);
   for (const [variant, change] of Object.entries(variants)) {
     const lacking = await loadWithExports(change);
-    const policy = lacking.Policy.build({ ...NO_RULES, actions: { "bidi-controls@1": "reject" } });
+    const policy = lacking.Policy.build({ ...NO_RULES, actions: { "direction-overrides@1": "reject" } });
     try {
       const passed = policy.admit("Alice", caps);
       assert.deepEqual([passed.outcome, passed.text], [OUTCOME_PASS, "Alice"], variant);
@@ -2409,7 +2410,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
       assert.equal(refused.outcome, OUTCOME_REFUSE);
       assert.equal(refused.findings, null);
       assert.equal(refused.descriptions, null);
-      assert.equal(refused.violations[0].reason.rule, "bidi-controls@1");
+      assert.equal(refused.violations[0].reason.rule, "direction-overrides@1");
       assert.deepEqual(refused.violations[0].location, { kind: "exact", span: [1, 2] });
       // Every non-admission surface throws STATUS_UNSUPPORTED.
       for (const call of [
@@ -2418,7 +2419,7 @@ test("admission-only WASM build via text-policy/admit", async () => {
         () => admit.transform(REMOVE_ETX, "a", caps),
         () => admit.scalarLabels(EDITION_ID, "a"),
         () => admit.catalogue(),
-        () => admit.explain("bidi-controls"),
+        () => admit.explain("direction-overrides"),
         () => parsed.clean(REMOVE_ETX, "a", caps),
         () => parsed.check("a", caps),
         () => parsed.admitMany(["a"], caps),
@@ -2714,7 +2715,7 @@ test("a field schema is a Standard Schema whose refusals read as every adapter w
     const refused = standard.validate("Ad\u{E4}\nAl\u{202E}ice");
     assert.deepEqual(refused.issues.map((issue) => issue.message), [
       "1:4 (bytes 4-5): contains a line break (U+000A LINE FEED (LF)) after 'Ad\u{E4}' [line-breaks@1]",
-      "2:3 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al' on line 2 [bidi-controls@1]",
+      "2:3 (bytes 7-10): contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al' on line 2 [direction-overrides@1]",
     ]);
     assert.deepEqual(refused.issues[1].violation.span, [6, 7]);
     // A code point above U+FFFF is two UTF-16 units, one column and four bytes.
@@ -2737,7 +2738,7 @@ test("a field schema is a Standard Schema whose refusals read as every adapter w
     assert.equal(zodTransform(schema)(" Ada ", { addIssue: (issue) => added.push(issue) }), "Ada");
     zodTransform(schema)("A\u{202E}", { addIssue: (issue) => added.push(issue) });
     assert.deepEqual(added.map((issue) => [issue.code, issue.message, issue.params.violation.id]), [
-      ["custom", "1:2 (bytes 1-4): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'A' [bidi-controls@1]", "bidi-controls@1"],
+      ["custom", "1:2 (bytes 1-4): contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'A' [direction-overrides@1]", "direction-overrides@1"],
     ]);
     const NEVER = Symbol("never");
     const valibot = valibotTransform(schema);
@@ -2756,7 +2757,7 @@ test("a field schema is a Standard Schema whose refusals read as every adapter w
       removeEventListener(type, listener) { listeners.delete(listener); },
     };
     const stop = bindInputValidity(element, schema);
-    assert.equal(element.validity, "The text contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'.");
+    assert.equal(element.validity, "The text contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'.");
     element.value = " Al ";
     for (const listener of listeners) listener();
     assert.equal(element.validity, "");

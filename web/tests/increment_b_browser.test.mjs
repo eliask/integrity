@@ -84,19 +84,19 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
 
   const bidiCatalogue = {
     fields: { "prose": { title: "Multiline prose" } },
-    rules: { "bidi-controls": { title: "Direction controls", supportsRepair: false } },
+    rules: { "direction-overrides": { title: "Direction overrides", supportsRepair: false } },
   };
   assert.equal(
-    formatPolicyDifference("prose", { "bidi-controls": "permit" }, null, bidiCatalogue),
-    "Multiline prose, plus Direction controls set to Permit",
+    formatPolicyDifference("prose", { "direction-overrides": "permit" }, null, bidiCatalogue),
+    "Multiline prose, plus Direction overrides set to Permit",
   );
 
   let st = createInitialState();
   st = reduce(st, {
     type: "BOOTSTRAP_READY",
     baseFieldId: "prose",
-    baseRules: { "bidi-controls": "reject", "invisibles": "reject" },
-    catalogueRules: { "bidi-controls": { supportsRepair: false } },
+    baseRules: { "direction-overrides": "reject", "invisibles": "reject" },
+    catalogueRules: { "direction-overrides": { supportsRepair: false } },
   });
   st = reduce(st, {
     type: "EVAL_STARTED",
@@ -104,9 +104,9 @@ test("Increment B pure state reducer, policy diff, logical line segments, and co
     example: { id: "bidi-override-filename", title: "F01" },
     specimen: createSpecimen({ kind: "bytes", data: f01Bytes }),
   });
-  st = reduce(st, { type: "POLICY_RULE_CHANGED", evalSeq: 3, ruleId: "bidi-controls", nextAction: "permit" });
+  st = reduce(st, { type: "POLICY_RULE_CHANGED", evalSeq: 3, ruleId: "direction-overrides", nextAction: "permit" });
   assert.equal(st.phase, "checking");
-  assert.equal(st.ruleOverrides["bidi-controls"], "permit");
+  assert.equal(st.ruleOverrides["direction-overrides"], "permit");
 
   // A delayed result for the old evalSeq must be dropped
   st = reduce(st, { type: "EVAL_SETTLED", evalSeq: 2, evaluationVm: { verdictKind: "pass" } });
@@ -259,10 +259,11 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       hasCopy: Boolean(document.querySelector('[data-role="copy-accepted"]')),
       markerClass: document.querySelector('.itd-text-marker')?.className ?? '',
     })`);
-    assert.match(f01State.result, /Two rules refuse this character: Direction controls and Invisible characters\./);
+    // One rule owns the override, so the refusal names it alone.
+    assert.match(f01State.result, /refused by Direction overrides/);
     assert.match(f01State.result, /Stored as "txt\.exe", but most viewers display it as "exe\.txt"\./);
     assert.doesNotMatch(f01State.result, /override enabled/i);
-    assert.match(f01State.result, /Also refused:Invisible characters: U\+202E RIGHT-TO-LEFT OVERRIDE/);
+    assert.doesNotMatch(f01State.result, /Also refused/);
     assert.equal(f01State.hasStored, false);
     assert.equal(f01State.hasCopy, false);
     assert.match(f01State.markerClass, /is-refuse/);
@@ -277,60 +278,52 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     await checkInvariantsAtViewport("F01 390x844");
     await capture("increment-b-f01-390x844");
 
-    // Permitting Direction controls alone still leaves the text refused by Invisible characters:
-    // permit does not override the other rule.
+    // Permitting Direction overrides admits the text unchanged: no other rule matches the
+    // override, so a permit does what it says.
     await setViewport(1280, 800);
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="bidi-controls@1"]');
-      sel.value = 'permit';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
-    await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('A direction override changes how the following text reads (refused by Invisible characters).')",
-      "F01 live refusal shift to Invisible characters",
-    );
-    assert.equal(
-      await cdp.evaluate("document.querySelector('[data-rule-row=\"bidi-controls@1\"] .itd-rule-effect')?.textContent"),
-      "Permits these characters.",
-    );
-    const f01BidiOff = await captureNormalizedDom();
-    assert.match(f01BidiOff.policyHead, /Multiline prose, plus Direction controls set to Permit/);
-    assert.deepEqual(
-      f01BidiOff.policyRules.map((r) => `${r.title}:${r.action}`),
-      ["Invisible characters:reject", "Direction controls:permit"],
-    );
-    await checkInvariantsAtViewport("F01 bidi-off 1280x800");
-    await capture("increment-b-f01-bidi-off-1280x800");
-
-    // Permitting Invisible characters as well accepts the text unchanged.
-    await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="invisibles@1"]');
+      const sel = document.querySelector('select[data-rule-id="direction-overrides@1"]');
       sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
       "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted unchanged')",
-      "F01 accepted with both rules permitted",
+      "F01 accepted with direction-overrides permitted",
     );
+    assert.equal(
+      await cdp.evaluate("document.querySelector('[data-rule-row=\"direction-overrides@1\"] .itd-rule-effect')?.textContent"),
+      "Permits these characters.",
+    );
+    const f01BidiOff = await captureNormalizedDom();
+    assert.match(f01BidiOff.policyHead, /Multiline prose, plus Direction overrides set to Permit/);
+    await checkInvariantsAtViewport("F01 bidi-off 1280x800");
+    await capture("increment-b-f01-bidi-off-1280x800");
+
+    // Rejecting it again refuses the text again.
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="invisibles@1"]');
+      const sel = document.querySelector('select[data-rule-id="direction-overrides@1"]');
       sel.value = 'reject';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('(refused by Invisible characters)')",
-      "F01 refused again by Invisible characters",
+      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('(refused by Direction overrides)')",
+      "F01 refused again by Direction overrides",
     );
+    await cdp.evaluate(`(() => {
+      const sel = document.querySelector('select[data-rule-id="direction-overrides@1"]');
+      sel.value = 'permit';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
 
-    // Switch back to ZWSP with Direction controls still off: zero F01 refusal trace!
+    // Switch back to ZWSP with Direction overrides still permitted: zero F01 refusal trace!
     await selectExampleAndWait(
       "zwsp-inside-word",
       "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted with 1 repair')",
     );
     const zwspAfterF01 = await captureNormalizedDom();
-    // The policy's name says Direction controls are permitted; no refusal is left.
+    // The policy's name says Direction overrides are permitted; no refusal is left.
     assert.doesNotMatch(zwspAfterF01.result, /Refused|refused by|Invisible characters/);
-    assert.match(zwspAfterF01.policyHead, /Multiline prose, plus Direction controls set to Permit/);
+    assert.match(zwspAfterF01.policyHead, /Multiline prose, plus Direction overrides set to Permit/);
 
     // Reset policy cleanly
     await cdp.evaluate("document.querySelector('[data-role=\"reset-policy\"]').click()");
@@ -423,8 +416,9 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
       assert.match(denseGeom.revealText, /Line 4 \(logical order, as stored\)/);
       assert.match(denseGeom.resultText, /On line 4, "Page 4 file: \[RLO\]txt\.exe" displays as "…exe\.txt"\./);
       assert.equal(denseGeom.jumpText.trim(), "Jump to line 4");
-      assert.match(denseGeom.rulesText, /Direction controls/);
-      assert.match(denseGeom.rulesText, /Invisible characters/);
+      assert.match(denseGeom.rulesText, /Direction overrides/);
+      // The override is direction-overrides' alone, and paste-debris repairs the zero-width spaces.
+      assert.doesNotMatch(denseGeom.rulesText, /Invisible characters/);
       assert.match(denseGeom.rulesText, /Hidden paste characters/);
       // prose keeps the no-break spaces, so no rule it selects affects them.
       assert.doesNotMatch(denseGeom.rulesText, /Look-alike spaces/);
@@ -493,25 +487,17 @@ test("Increment B full Chromium suite: F01 overlapping rules & live toggle, cont
     await checkInvariantsAtViewport("Dense detail 390x844");
     await capture("increment-b-dense-detail-390x844");
 
-    // Live toggle off Direction controls & Invisible characters on dense-pasted-excerpt -> Accepted with repairs
+    // Permitting Direction overrides on dense-pasted-excerpt -> Accepted with repairs: the override
+    // was its only refusal, and the paste repairs remove the rest.
     await setViewport(1280, 800);
     await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="bidi-controls@1"]');
-      sel.value = 'permit';
-      sel.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
-    await cdp.waitFor(
-      "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Invisible characters') && document.querySelector('select[data-rule-id=\"invisibles@1\"]') !== null",
-      "dense excerpt bidi off before toggling invisibles",
-    );
-    await cdp.evaluate(`(() => {
-      const sel = document.querySelector('select[data-rule-id="invisibles@1"]');
+      const sel = document.querySelector('select[data-rule-id="direction-overrides@1"]');
       sel.value = 'permit';
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     })()`);
     await cdp.waitFor(
       "() => document.querySelector('[data-part=\"decision\"]').textContent.includes('Accepted with')",
-      "dense excerpt accepted with repairs when bidi + invisibles off",
+      "dense excerpt accepted with repairs when direction-overrides is permitted",
     );
     await checkInvariantsAtViewport("Dense accepted repairs 1280x800");
     await cdp.evaluate("document.querySelector('[data-role=\"reset-policy\"]').click()");

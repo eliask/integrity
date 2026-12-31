@@ -31,7 +31,7 @@ fn exact(start: usize, end: usize) -> Location<'static> {
 
 #[test]
 fn rule_ids_round_trip_and_sort_lexically() {
-    assert_eq!(RuleId::ALL.len(), 35);
+    assert_eq!(RuleId::ALL.len(), 37);
     assert_eq!(RuleId::from_id("repertoire"), None);
     assert_eq!(RuleId::from_id("unknown"), None);
     assert_eq!(RuleId::from_id("emoji"), None);
@@ -82,7 +82,7 @@ fn rule_ids_round_trip_and_sort_lexically() {
         assert_eq!(id.as_str().parse::<RuleId>(), Ok(id));
     }
 
-    assert!(RuleId::BIDI_CONTROLS < RuleId::TAG_PAYLOADS);
+    assert!(RuleId::DIRECTION_OVERRIDES < RuleId::TAG_PAYLOADS);
     let sorted: BTreeSet<RuleId> = RuleId::ALL.iter().copied().collect();
     let sorted_strs: Vec<&str> = sorted.iter().map(RuleId::as_str).collect();
     let mut expected_strs: Vec<&str> = RuleId::ALL.iter().map(RuleId::as_str).collect();
@@ -231,7 +231,7 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
 
     let policy = PolicyBuilder::new(Edition::U18)
         .repertoire(unrestricted)
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .build()
         .unwrap();
     assert_eq!(policy.repertoire().pack_set(), None);
@@ -251,7 +251,7 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
         witnesses,
         [(
             &Reason::Rule {
-                id: RuleId::BIDI_CONTROLS,
+                id: RuleId::DIRECTION_OVERRIDES,
                 kind: bidi_kind,
             },
             exact(1, 4)
@@ -289,7 +289,7 @@ fn repertoire_modes_evaluate_and_a_policy_can_reject_every_rule() {
         all_rules = all_rules.action(rule, Action::Reject);
     }
     let all_rules = all_rules.build().unwrap();
-    assert_eq!(all_rules.rules().count(), 35);
+    assert_eq!(all_rules.rules().count(), 37);
     assert!(
         all_rules
             .rules()

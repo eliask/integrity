@@ -418,7 +418,9 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
         // Space separates adjacent code points so none can supply an exception.
         let isolated: String = text.chars().flat_map(|c| [c, ' ']).collect();
         for rule in [
-            RuleId::BIDI_CONTROLS,
+            RuleId::DIRECTION_OVERRIDES,
+            RuleId::DIRECTION_ISOLATES,
+            RuleId::DIRECTION_EMBEDDINGS,
             RuleId::INVISIBLES,
             RuleId::CONTROLS,
             RuleId::CONTROLS_EXCEPT_TAB_LF,
@@ -435,16 +437,19 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                     let i = classes.iter().position(|&value| value == class).unwrap();
                     mask & (1 << i) != 0
                 };
-                // The direction marks have their own rule, direction-marks.
-                let direction_mark = matches!(c, '\u{200E}' | '\u{200F}' | '\u{061C}');
                 let refuses = match rule {
-                    RuleId::BIDI_CONTROLS => has(Class::BidiControl) && !direction_mark,
-                    // U+00AD has its own rule, soft-hyphens, and the prepended concatenation
-                    // marks are visible signs.
+                    RuleId::DIRECTION_OVERRIDES => matches!(c, '\u{202D}' | '\u{202E}'),
+                    RuleId::DIRECTION_ISOLATES => matches!(c, '\u{2066}'..='\u{2069}'),
+                    RuleId::DIRECTION_EMBEDDINGS => matches!(c, '\u{202A}'..='\u{202C}'),
+                    // U+00AD, the Bidi_Control scalars, tag payloads and unassigned code points
+                    // have rules of their own, and the prepended concatenation marks are visible
+                    // signs.
                     RuleId::INVISIBLES => {
                         (has(Class::Format) || has(Class::DefaultIgnorable))
                             && c != '\u{00AD}'
-                            && !direction_mark
+                            && !has(Class::BidiControl)
+                            && !has(Class::TagPayload)
+                            && !has(Class::Unassigned)
                             && !prepended[c as usize]
                     }
                     RuleId::CONTROLS => has(Class::Control),
@@ -464,8 +469,6 @@ fn every_unicode_scalar_has_the_independently_parsed_classes() {
                             scalar: c,
                             tag: styles[&(c as usize)],
                         }
-                    } else if rule == RuleId::INVISIBLES && has(Class::TagPayload) {
-                        MatchKind::TagPayload
                     } else {
                         MatchKind::Scalar {
                             scalar: c,
@@ -764,16 +767,21 @@ fn complete_flag_contexts_and_every_other_tag_payload() {
             assert!(hidden_passes(&flag), "{id}");
             assert_eq!(emoji(&flag), [0..flag.len()], "{id}");
             assert!(refusals(&flag, RuleId::INVISIBLES).is_empty(), "{id}");
+            // A mark after the flag leaves its cluster no RGI sequence: the cancel tag is an
+            // invisible character again, and the payload, a valid flag's, is not hidden text.
             let extended = format!("{flag}\u{0301}");
-            let (payload_source, payload_kind) = refusals(&extended, RuleId::INVISIBLES)
-                .into_iter()
-                .next()
-                .unwrap();
             assert_eq!(
-                (payload_source, payload_kind),
-                (4..flag.len() - 4, MatchKind::TagPayload),
+                refusals(&extended, RuleId::INVISIBLES),
+                [(
+                    flag.len() - 4..flag.len(),
+                    MatchKind::Scalar {
+                        scalar: '\u{E007F}',
+                        classes: Edition::U18.classes('\u{E007F}'),
+                    }
+                )],
                 "{id}"
             );
+            assert!(refusals(&extended, RuleId::TAG_PAYLOADS).is_empty(), "{id}");
         } else {
             // Non-RGI CLDR subdivision/region tag sequences are refused.
             assert!(!hidden_passes(&flag), "{id}");
@@ -783,12 +791,17 @@ fn complete_flag_contexts_and_every_other_tag_payload() {
                 [(4..flag.len() - 4, MatchKind::TagPayload)],
                 "{id}"
             );
-            let inv = refusals(&flag, RuleId::INVISIBLES);
-            assert!(
-                inv.iter()
-                    .any(|(span, kind)| *span == (4..flag.len() - 4)
-                        && *kind == MatchKind::TagPayload),
-                "{id}: {inv:?}"
+            // The payload is tag-payloads' alone; invisibles refuses only the cancel tag.
+            assert_eq!(
+                refusals(&flag, RuleId::INVISIBLES),
+                [(
+                    flag.len() - 4..flag.len(),
+                    MatchKind::Scalar {
+                        scalar: '\u{E007F}',
+                        classes: Edition::U18.classes('\u{E007F}'),
+                    }
+                )],
+                "{id}"
             );
         }
     }

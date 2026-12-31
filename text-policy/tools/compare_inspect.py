@@ -950,7 +950,7 @@ def generate_synthetics() -> list[tuple[str, bytes]]:
         add(f"zwsp_run_then_wj/{n}", "a" + "\u200B" * n + "\u2060b")
         add(f"zwsp_thai_leading_run/{n}", "\u0E2A" + "\u200B" * n + "\u0E21")
 
-    # 3. Direction marks & bidi controls
+    # 3. Direction marks & direction controls
     dm_pat = "\u200E\u200F\u061C"
     bidi_pat = "\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069"
     for n in (33, 40, 64, 128):

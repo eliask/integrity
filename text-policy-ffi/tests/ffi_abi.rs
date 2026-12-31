@@ -732,10 +732,11 @@ fn a_built_policy_round_trips_through_its_pinned_string() {
     assert_eq!(
         text.rsplit_once(':').map(|(body, _)| body),
         Some(
-            "tp1:u18.0r1:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,\
+            "tp1:u18.0r1:greek-text@1+latin-text@1:bom=strip,\
              bytes=0..,controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,\
-             emoji@1=reject,excessive-marks@1=reject,graphemes=..80,ideographic-space@1=reject,\
-             invisibles@1=reject,\
+             direction-embeddings@1=reject,direction-isolates@1=reject,\
+             direction-overrides@1=reject,emoji@1=reject,excessive-marks@1=reject,graphemes=..80,\
+             ideographic-space@1=reject,invisibles@1=reject,\
              non-nfc@1=repair,nonstandard-separators@1=reject,object-replacements@1=reject,\
              paste-debris@1=repair,\
              private-use@1=reject,replacement-characters@1=reject,tag-payloads@1=reject,unassigned@1=reject"
@@ -1163,7 +1164,7 @@ fn limits_and_repair_conflicts_are_violations_of_their_stage() {
 
 const SPACES_AND_DIRECTION: [Set<'static>; 3] = [
     Set::Any,
-    Set::Action("bidi-controls@1", TP_ACTION_REJECT),
+    Set::Action("direction-overrides@1", TP_ACTION_REJECT),
     Set::Action("space-variants@1", TP_ACTION_REJECT),
 ];
 
@@ -1193,7 +1194,7 @@ fn a_refusal_lists_its_violations_in_order_and_names_their_characters() {
         json,
         format!(
             "{{\"at\":{{\"stage\":\"candidate\"}},\"counts\":[{{\"count\":1,\"subject\":{{\"kind\":\
-             \"rule\",\"rule\":\"bidi-controls@1\"}}}},{{\"count\":2,\"subject\":{{\"kind\":\"rule\",\
+             \"rule\",\"rule\":\"direction-overrides@1\"}}}},{{\"count\":2,\"subject\":{{\"kind\":\"rule\",\
              \"rule\":\"space-variants@1\"}}}}],\"diagnostic\":{{\"at\":{{\"stage\":\"candidate\"}},\
              \"text\":\"a\\u00a0b\\u00a0c\\u202ed\"}},\"ingress\":{{\"consumed_signature\":null,\"encoding\":\"utf-8\",\"offset_unit\":\"bytes\"}},\"violations\":{{\"items\":[{},{},{}],\"total\":3,\
              \"truncated\":false}}}}",
@@ -1204,7 +1205,7 @@ fn a_refusal_lists_its_violations_in_order_and_names_their_characters() {
                 "Cf\",\"Bidi_Control\",\"Default_Ignorable_Code_Point",
                 "RIGHT-TO-LEFT OVERRIDE",
                 0x202E,
-                "bidi-controls@1"
+                "direction-overrides@1"
             ),
         )
     );
@@ -2138,7 +2139,7 @@ fn inspection_arguments_and_caps_fail_closed() {
 fn inspection_counts_only_the_rules_and_packs_it_asks_for() {
     // A right-to-left override, a zero width space and a Cyrillic letter.
     let text = "a\u{202E}b\u{200B}c\u{0430}";
-    let rules = b"bidi-controls@1,cr@1";
+    let rules = b"direction-overrides@1,cr@1";
     let selected = tp_inspection_request_t {
         rules: rules.as_ptr(),
         rules_len: rules.len(),
@@ -2149,13 +2150,13 @@ fn inspection_counts_only_the_rules_and_packs_it_asks_for() {
     let [(outcome, json), (_, from_bytes)] = inspect_both(text, &selected);
     assert_eq!(outcome, TP_INSPECTION_COMPLETE);
     assert!(
-        json.contains("{\"count\":1,\"feature\":\"rule/bidi-controls@1\"}"),
+        json.contains("{\"count\":1,\"feature\":\"rule/direction-overrides@1\"}"),
         "{json}"
     );
     assert!(!json.contains("rule/invisibles@1"), "{json}");
     assert!(!json.contains("repertoire/"), "{json}");
     assert!(
-        json.contains("\"occurrences\":{\"items\":[{\"feature\":\"rule/bidi-controls@1\""),
+        json.contains("\"occurrences\":{\"items\":[{\"feature\":\"rule/direction-overrides@1\""),
         "{json}"
     );
     assert!(!from_bytes.contains("repertoire/"), "{from_bytes}");
@@ -3467,7 +3468,7 @@ fn findings_checks_and_explanations_need_no_json() {
         assert_eq!((sized.input_bytes, sized.output_bytes), (4096, 16384));
         tp_policy_free(policy);
     }
-    let rejecting = build(&[Set::Action("bidi-controls@1", TP_ACTION_REJECT)]);
+    let rejecting = build(&[Set::Action("direction-overrides@1", TP_ACTION_REJECT)]);
     let mut sized = tp_options_t::default();
     // SAFETY: `rejecting` is live and `sized` a valid stack slot.
     unsafe {
@@ -3636,7 +3637,7 @@ fn one_policy_serves_many_threads_at_once() {
                     assert_eq!(admission_json(admission), alone[index]);
                     // SAFETY: This thread owns `admission` and frees it once.
                     unsafe { tp_admission_free(admission) };
-                    assert!(explain("bidi-controls@1").is_some());
+                    assert!(explain("direction-overrides@1").is_some());
                     // SAFETY: The name is a static NUL-terminated string.
                     let name = unsafe { std::ffi::CStr::from_ptr(tp_status_name(TP_STATUS_OK)) };
                     assert_eq!(name.to_bytes(), b"TP_STATUS_OK");
@@ -4323,7 +4324,7 @@ fn the_one_call_check_quotes_the_text_before_each_finding() {
     let units: Vec<u16> = text.encode_utf16().collect();
     let expected = format!(
         "{} (U+202E RIGHT-TO-LEFT OVERRIDE) after 'second ' on line 2",
-        found("bidi-controls@1")
+        found("direction-overrides@1")
     );
     assert_eq!(
         check_messages(policy, Text::Units(&units)),
@@ -4430,7 +4431,7 @@ fn the_admission_record_writes_the_safety_set_as_escapes() {
     let policy = build(&[
         Set::Preset("prose@1"),
         Set::Any,
-        Set::Action("bidi-controls@1", TP_ACTION_REJECT),
+        Set::Action("direction-overrides@1", TP_ACTION_REJECT),
     ]);
     let (outcome, json) = admit_text(policy, "ok\u{200D}a\u{202E}\u{1F600}", true);
     assert_eq!(outcome, TP_OUTCOME_REFUSE);

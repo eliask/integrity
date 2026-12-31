@@ -5,7 +5,7 @@ use crate::PresetId;
 use crate::catalogue::{CheckText, Explanation, PackText, PresetText, RuleText, UnitText};
 
 /// In `RuleId::ALL` order.
-pub(crate) static RULES: [RuleText; 35] = [
+pub(crate) static RULES: [RuleText; 37] = [
     RuleText {
         id: "tag-payloads@1",
         title: "Tag payload sequences",
@@ -29,15 +29,15 @@ pub(crate) static RULES: [RuleText; 35] = [
         found: "contains an emoji",
     },
     RuleText {
-        id: "bidi-controls@1",
-        title: "Direction controls",
-        summary: "Direction controls that reorder what is shown, so a name ending in .exe can appear to end in .png. Direction marks have a separate rule.",
-        description: "Embeddings, overrides, isolates and their terminators: Bidi_Control other than the direction marks U+200E, U+200F and U+061C",
+        id: "direction-overrides@1",
+        title: "Direction overrides",
+        summary: "Characters that force the text after them to display in one direction, letters included, so a name ending in .exe can appear to end in .png and code can read differently from how it runs.",
+        description: "U+202D LEFT-TO-RIGHT OVERRIDE and U+202E RIGHT-TO-LEFT OVERRIDE",
         content_label: None,
         repair_effect: None,
-        next_step: "Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
-        noun: "a direction control",
-        found: "contains a direction control",
+        next_step: "Remove the override: right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
+        noun: "a direction override",
+        found: "contains a direction override",
     },
     RuleText {
         id: "direction-marks@1",
@@ -53,8 +53,8 @@ pub(crate) static RULES: [RuleText; 35] = [
     RuleText {
         id: "invisibles@1",
         title: "Invisible characters",
-        summary: "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens have a separate rule.",
-        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala and other documented joiners before a virama, a Persian suffix after a number, a joined form at a word's start or end, and Arabic and documented Indic ligature control), Hebrew meteg, canonical-order CGJ, the Mongolian vowel separator before a word-final A or E, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own",
+        summary: "Invisible formatting characters that can hide data or split words for matching. Some writing systems and emoji need joiners. Soft hyphens, direction marks and controls, and hidden tag text have rules of their own.",
+        description: "Format (Cf) and Default_Ignorable_Code_Point characters other than U+00AD, the direction marks and direction controls (Bidi_Control), tag payload scalars, unassigned code points, the prepended concatenation marks (Prepended_Concatenation_Mark, such as U+0600 ARABIC NUMBER SIGN) and a U+2060 between two visible characters or bracketing a thin space between them, outside allowed emoji (including one U+FE0E or U+FE0F ending a grapheme cluster after any Emoji character), registered variation, joining (including Bengali ra-phala and other documented joiners before a virama, a Persian suffix after a number, a joined form at a word's start or end, and Arabic and documented Indic ligature control), Hebrew meteg, canonical-order CGJ, the Mongolian vowel separator before a word-final A or E, Hangul compatibility jamo and Southeast Asian and Japanese word-break contexts; a repeated word break and a joiner before an Arabic vowel mark have match kinds of their own",
         content_label: None,
         repair_effect: None,
         next_step: "Remove the invisible character; if it is inside a word, retyping the word removes it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
@@ -109,7 +109,7 @@ pub(crate) static RULES: [RuleText; 35] = [
         id: "width-forms@1",
         title: "Fullwidth and halfwidth forms",
         summary: "Fullwidth and halfwidth letters, digits, punctuation and katakana, which look like their ordinary forms but compare as different text. Everyday in Japanese and Chinese writing, so refuse them only in identifier-like fields.",
-        description: "Scalars whose compatibility decomposition is tagged <wide> or <narrow>, except U+3000 IDEOGRAPHIC SPACE",
+        description: "Scalars whose compatibility decomposition is tagged <wide> or <narrow>, except U+3000 IDEOGRAPHIC SPACE and U+FFA0 HALFWIDTH HANGUL FILLER, which shows nothing and is an invisible character",
         content_label: None,
         repair_effect: None,
         next_step: "Replace the fullwidth or halfwidth characters with their ordinary forms.",
@@ -390,6 +390,28 @@ pub(crate) static RULES: [RuleText; 35] = [
         next_step: "Replace the ideographic space with an ordinary space. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
         noun: "an ideographic space",
         found: "contains an ideographic space outside East Asian text",
+    },
+    RuleText {
+        id: "direction-isolates@1",
+        title: "Direction isolates",
+        summary: "Characters that set a span of text apart with its own direction, and the character that closes it. A whole span can move, so code can read differently from how it runs; programs that format messages add them themselves.",
+        description: "U+2066 LEFT-TO-RIGHT ISOLATE, U+2067 RIGHT-TO-LEFT ISOLATE, U+2068 FIRST STRONG ISOLATE and U+2069 POP DIRECTIONAL ISOLATE",
+        content_label: None,
+        repair_effect: None,
+        next_step: "Remove the isolate and its closing character: a program that formats a message adds them where a value needs them. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
+        noun: "a direction isolate",
+        found: "contains a direction isolate",
+    },
+    RuleText {
+        id: "direction-embeddings@1",
+        title: "Direction embeddings",
+        summary: "Characters that open a span of text in one direction, and the character that closes it, an older way to set a placeholder's direction in translations. In code a single one can reorder what is shown, so 1 - 2 reads as 2 - 1.",
+        description: "U+202A LEFT-TO-RIGHT EMBEDDING, U+202B RIGHT-TO-LEFT EMBEDDING and U+202C POP DIRECTIONAL FORMATTING, which closes an embedding or an override",
+        content_label: None,
+        repair_effect: None,
+        next_step: "Remove the embedding and its closing character: in new text a direction mark beside the placeholder, or the program that formats the message, sets its direction. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.",
+        noun: "a direction embedding",
+        found: "contains a direction embedding",
     },
 ];
 

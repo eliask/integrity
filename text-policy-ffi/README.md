@@ -55,15 +55,15 @@ print(found.scalars["items"][1])
 ```
 
 ```text
-tp1:u18.0r1:any:apostrophe-variants@1=re ... :422f96dd5f289620
+tp1:u18.0r1:any:apostrophe-variants@1=re ... :110518520504d3a5
 accept 'Café de Paris' ['outer-whitespace@1', 'outer-whitespace@1']
-refuse 2 bidi-controls@1 {'kind': 'exact', 'span': [4, 5]}
-RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
+refuse 1 direction-overrides@1 {'kind': 'exact', 'span': [4, 5]}
+RIGHT-TO-LEFT OVERRIDE [4, 5] Remove the override: right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
 inspection-experimental-3 [4, 1] 6
 {'category': 'Lu', 'scalar': 67, 'script_set': 0, 'white_space': False}
 ```
 
-`with` frees a policy when the block ends, as `policy.close()` does. The override is refused by two rules, `bidi-controls` and `invisibles`, which the record lists as two violations and the findings as one character. The span `[4, 5]` counts code points of the `str`, the indices `value[4:5]` takes. A browser counts UTF-16 code units, so convert a range with `tp.utf16_range(value, start, end)` before a page selects it ([Where ranges point](#where-ranges-point)).
+`with` frees a policy when the block ends, as `policy.close()` does. The override is refused by two rules, `direction-overrides` and `invisibles`, which the record lists as two violations and the findings as one character. The span `[4, 5]` counts code points of the `str`, the indices `value[4:5]` takes. A browser counts UTF-16 code units, so convert a range with `tp.utf16_range(value, start, end)` before a page selects it ([Where ranges point](#where-ranges-point)).
 
 ### JavaScript
 
@@ -122,10 +122,10 @@ console.log(found.scalars.items[1]);
 ```
 
 ```text
-tp1:u18.0r1:any:apostrophe-variants@1=re ... :422f96dd5f289620
+tp1:u18.0r1:any:apostrophe-variants@1=re ... :110518520504d3a5
 accept "Café de Paris" [ 'outer-whitespace@1', 'outer-whitespace@1' ]
-refuse 2 bidi-controls@1 { kind: 'exact', span: [ 4, 5 ] }
-RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
+refuse 1 direction-overrides@1 { kind: 'exact', span: [ 4, 5 ] }
+RIGHT-TO-LEFT OVERRIDE [ 4, 5 ] Remove the override: right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
 inspection-experimental-3 [ 4, 1 ] 6
 { category: 'Lu', scalar: 67, script_set: 0, white_space: false }
 ```
@@ -374,13 +374,12 @@ int main(void) {
 ```
 
 ```text
-tp1:u18.0r1:any:apostrophe-variants@1=re ... :422f96dd5f289620
+tp1:u18.0r1:any:apostrophe-variants@1=re ... :110518520504d3a5
 accept "Café de Paris"
-refuse: 2 violations
-  bidi-controls@1 at bytes 5..8
-  invisibles@1 at bytes 5..8
-  tell the person: the value contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE). Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
-{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"bidi-controls@1"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles@1"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"bidi-controls@1"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles@1"}}],"total":2,"truncated":false}}
+refuse: 1 violations
+  direction-overrides@1 at bytes 5..8
+  tell the person: the value contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE). Remove the override: right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
+{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"direction-overrides@1"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"direction-overrides@1"}}],"total":1,"truncated":false}}
 inspection TP_STATUS_OK, outcome 1
 ```
 
@@ -388,14 +387,12 @@ A later 1.x library may replace or drop tier 7. The same program, unchanged, the
 
 <!-- packaged example output without tier 7: c -->
 ```text
-tp1:u18.0r1:any:apostrophe-variants@1=re ... :422f96dd5f289620
+tp1:u18.0r1:any:apostrophe-variants@1=re ... :110518520504d3a5
 accept "Café de Paris"
-refuse: 2 violations
-  bidi-controls@1 at bytes 5..8
-  tell the person: Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
-  invisibles@1 at bytes 5..8
-  tell the person: Remove the invisible character; if it is inside a word, retyping the word removes it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
-{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"bidi-controls@1"}},{"count":1,"subject":{"kind":"rule","rule":"invisibles@1"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"bidi-controls@1"}},{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"invisibles@1"}}],"total":2,"truncated":false}}
+refuse: 1 violations
+  direction-overrides@1 at bytes 5..8
+  tell the person: Remove the override: right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it.
+{"at":{"stage":"candidate"},"counts":[{"count":1,"subject":{"kind":"rule","rule":"direction-overrides@1"}}],"ingress":{"consumed_signature":null,"encoding":"utf-8","offset_unit":"bytes"},"violations":{"items":[{"at":{"stage":"candidate"},"location":{"kind":"exact","span":[5,8]},"reason":{"kind":"rule","match":{"classes":["Cf","Bidi_Control","Default_Ignorable_Code_Point"],"kind":"scalar","name":"RIGHT-TO-LEFT OVERRIDE","scalar":8238},"rule":"direction-overrides@1"}}],"total":1,"truncated":false}}
 no inspection: this library has no experimental tier 7 with inspection-experimental-3
 ```
 
@@ -451,7 +448,7 @@ for value in ["  Al\u00a0Smith ", "Al\u202eice"]:
 
 ```text
 store 'Al Smith' [['outer-whitespace'], ['space-variants'], ['outer-whitespace']]
-Your name contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'. Remove the direction control: in code it can make the code read differently from how it runs, and right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it. bidi-controls [2, 3]
+Your name contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al'. Remove the override: right-to-left text displays correctly without it. If it is meant in code or data, write it as an escape of its code point, or name it, so readers see it. direction-overrides [2, 3]
 The length was not checked yet.
 ```
 
@@ -482,7 +479,7 @@ The length was not checked yet.
 - **The words.** A description is the catalogue's `found` phrase for the primary reason, the character's code point and name when the finding has one, and a length limit's numbers, as in "is shorter than this field requires (2 graphemes, at least 3)". It comes from the refusal alone, so a stored refusal describes itself correctly long after its input is gone. A check's message adds where the character is: the text before it on its line, at most 12 graphemes and 64 scalars cut between graphemes so no letter, emoji or flag is split, with the line number after the first line, or `at the start`; and for a word that mixes writing systems, its odd letter. Every character of the quoted text that a reader could not see or that could change the display appears as `<U+XXXX>`: controls, spaces other than U+0020, direction and format characters, joiners and every variation selector (also inside an emoji sequence), tag characters, private-use, noncharacter and unassigned code points. A hidden message spelled in variation selectors or tags never survives in a message, and every binding gets the same words because the library writes them.
 - **What was not checked.** Admission stops at the first stage that fails, so a refusal at the candidate check says nothing about length: `checks_not_run` lists the checks of the policy it never reached, among `repairs`, `rules`, `normalization` and `limits`, and only checks the policy has ([The findings record](#the-findings-record)). Say they are unchecked; never imply the text meets them. To check them anyway, admit the value again once the person has fixed it.
 - **A repair that would change the letters around it.** When removing a character would join or split the letters beside it, as a zero width space between `e` and a combining accent would, the policy refuses instead of guessing. The finding's `edited` names that character and its location, and `location` covers the neighbors it affects.
-- **Words that stay yours.** The catalogue's English, the descriptions' included, can change in any release, so store and compare its IDs, never its sentences, and key your own translations by them: a rule ID such as `bidi-controls`, and for every other reason `kind:member` as the record spells it, such as `limit:max`, `repertoire:unsupported_spelling` or `invalid_encoding:invalid_utf8`. Each catalogue entry has a `noun`, such as "an invisible character", and a `found` phrase, such as "contains an invisible character", to build your own sentence from; fill in the numbers from the record, as "81 UTF-16 units; maximum 80". `catalogue()` gives the whole catalogue: the installed editions, the presets with their rules and `bom` handling (`"text"` or `"strip"`), the packs, the rules with whether each can repair, the units, the checks and every explanation.
+- **Words that stay yours.** The catalogue's English, the descriptions' included, can change in any release, so store and compare its IDs, never its sentences, and key your own translations by them: a rule ID such as `direction-overrides`, and for every other reason `kind:member` as the record spells it, such as `limit:max`, `repertoire:unsupported_spelling` or `invalid_encoding:invalid_utf8`. Each catalogue entry has a `noun`, such as "an invisible character", and a `found` phrase, such as "contains an invisible character", to build your own sentence from; fill in the numbers from the record, as "81 UTF-16 units; maximum 80". `catalogue()` gives the whole catalogue: the installed editions, the presets with their rules and `bom` handling (`"text"` or `"strip"`), the packs, the rules with whether each can repair, the units, the checks and every explanation.
 
 In C the findings are members of the tier-7 table `x = tp_experimental_v7()`: `x->admission_finding_count()` says how many there are, `x->admission_finding()` and `x->admission_finding_reason()` read them without JSON, `x->admission_finding_name()` writes a finding's name, or returns `UNSUPPORTED` for a malformed input's or a length limit's finding, which has none, `x->admission_finding_describe()` its words, and `x->admission_checks_not_run()` gives the checks as `TP_CHECK_` bits. Without tier 7, `tp_admission_refusal_info()` and `tp_admission_violation()` give every kept violation, `tp_violation_t.reason_id` is each one's catalogue ID, its `unit`, `bound` and `actual` give a limit's numbers, and `tp_explain()` borrows the sentences. JavaScript has `result.findings`, `result.descriptions` and `tp.explain(id)`, which returns `{ explanation, nextStep }`. [The findings record](#the-findings-record) · [Explain a refusal in Rust](../text-policy/docs/design.md#tell-the-person-what-to-do)
 

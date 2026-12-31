@@ -742,7 +742,7 @@ for (const engine of [tp, baseline]) {
   const policy = engine.Policy.build({ edition: process.argv[2], preset: "prose", repertoire: "any" });
   const refusal = JSON.stringify(policy.admit(text, policy.optionsForText(64)));
   policy.dispose();
-  if (!refusal.includes("bidi-controls")) throw new Error(refusal);
+  if (!refusal.includes("direction-overrides")) throw new Error(refusal);
   engine.answer = refusal;
 }
 if (tp.answer !== baseline.answer) throw new Error("the two modules disagree");
@@ -757,7 +757,7 @@ if (JSON.stringify(admitEditions) !== JSON.stringify([process.argv[2]])) throw n
 if (admit.wasm.exports.tp_experimental_api(7) !== 0) throw new Error("admit module exposes experimental tier");
 for (const call of [
   () => admit.catalogue(),
-  () => admit.explain("bidi-controls"),
+  () => admit.explain("direction-overrides"),
   () => admit.inspect(process.argv[2], "a", admit.Options.forMaxInput(64)),
 ]) {
   let threw = false;
@@ -898,7 +898,7 @@ def prove_crates(crates: list[Path], commit: str) -> None:
     for preset in presets:
         done = subprocess.run([inspector, "--policy", preset, "-"], input="Caf\u00e9\u202e\n".encode(),
                               capture_output=True, cwd=WORK, env=env)
-        if done.returncode != 1 or b"error[bidi-controls" not in done.stdout:
+        if done.returncode != 1 or b"error[direction-overrides" not in done.stdout:
             sys.exit(f"the installed text-inspect --policy {preset} did not refuse U+202E: "
                      f"{done.returncode}\n{done.stdout.decode(errors='replace')}")
     print(f"ok: cargo install text-policy gives {version}; its help runs; {', '.join(presets)} refuse U+202E",

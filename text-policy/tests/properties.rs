@@ -1255,7 +1255,10 @@ fn no_laundering_through_nfc_alone() -> TestResult {
             RuleId::CONTROLS_EXCEPT_TAB_LF,
             &["\x0B", "e\u{0301}\x0C", "a\u{0301}\u{0085}"],
         ),
-        (RuleId::BIDI_CONTROLS, &["\u{202E}", "e\u{0301}\u{202E}"]),
+        (
+            RuleId::DIRECTION_OVERRIDES,
+            &["\u{202E}", "e\u{0301}\u{202E}"],
+        ),
         (
             RuleId::INVISIBLES,
             &[
@@ -1382,7 +1385,7 @@ fn builder_and_derived_order_independence() -> TestResult {
         .repertoire(Repertoire::packs(packs_a))
         .bom(BomMode::StripEncodedSignature)
         .action(RuleId::CONTROLS, Action::Reject)
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .action(RuleId::UNASSIGNED, Action::Reject)
         .action(RuleId::CR, Action::Repair)
         .action(RuleId::NON_NFC, Action::Repair)
@@ -1438,7 +1441,7 @@ fn builder_and_derived_order_independence() -> TestResult {
         )
         .action(RuleId::NON_NFC, Action::Repair)
         .bom(BomMode::StripEncodedSignature)
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .action(RuleId::CR, Action::Repair)
         .repertoire(Repertoire::packs(packs_b))
         .build()
@@ -2371,7 +2374,7 @@ fn pinned_strings_round_trip_and_short_forms_expand() -> TestResult {
     policies.push(
         PolicyBuilder::new(Edition::U18)
             .repertoire(Repertoire::unrestricted())
-            .action(RuleId::BIDI_CONTROLS, Action::Reject)
+            .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
             .action(RuleId::NON_NFC, Action::Repair)
             .limit(
                 Unit::Scalars,
@@ -2420,14 +2423,14 @@ fn pinned_strings_round_trip_and_short_forms_expand() -> TestResult {
     let custom = PolicyBuilder::new(Edition::U18)
         .repertoire(Repertoire::unrestricted())
         .action(RuleId::CONTROLS, Action::Reject)
-        .action(RuleId::BIDI_CONTROLS, Action::Reject)
+        .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
         .action(RuleId::NON_NFC, Action::Repair)
         .build()
         .map_err(|e| format!("{e:?}"))?;
     for (short, expected) in [
         ("label:greek-text+latin-text:graphemes=..80", &label),
         (
-            "any:bidi-controls=reject,controls=reject,non-nfc=repair",
+            "any:direction-overrides=reject,controls=reject,non-nfc=repair",
             &custom,
         ),
     ] {
@@ -2456,7 +2459,7 @@ fn ingress_fidelity_across_encodings_and_bom() -> TestResult {
             .action(RuleId::CR, Action::Repair)
             .action(RuleId::SPACE_VARIANTS, Action::Repair)
             .action(RuleId::NON_NFC, Action::Repair)
-            .action(RuleId::BIDI_CONTROLS, Action::Reject)
+            .action(RuleId::DIRECTION_OVERRIDES, Action::Reject)
             .limit(
                 Unit::Graphemes,
                 LimitBounds {

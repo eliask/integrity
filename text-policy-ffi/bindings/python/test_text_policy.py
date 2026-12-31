@@ -278,7 +278,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertEqual(options.storage_bytes, 72 * 1024 + 65_536)
 
     def test_a_refusal_lists_its_violations_in_order_and_names_their_characters(self) -> None:
-        actions = {"bidi-controls@1": "reject", "space-variants@1": "reject"}
+        actions = {"direction-overrides@1": "reject", "space-variants@1": "reject"}
         options = tp.Options.for_max_input(1024)
         text = "a\u00a0b\u00a0c\u202ed"
         with tp.Policy.build(**NO_RULES, actions=actions) as policy:
@@ -288,7 +288,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertEqual(refused.outcome, tp.OUTCOME_REFUSE)
         self.assertEqual(refused.at, {"stage": "candidate"})
         nbsp = ("space-variants@1", 0xA0, "NO-BREAK SPACE", ["White_Space"])
-        rlo = ("bidi-controls@1", 0x202E, "RIGHT-TO-LEFT OVERRIDE", ["Cf", "Bidi_Control", "Default_Ignorable_Code_Point"])
+        rlo = ("direction-overrides@1", 0x202E, "RIGHT-TO-LEFT OVERRIDE", ["Cf", "Bidi_Control", "Default_Ignorable_Code_Point"])
         # Native UTF-16 input: each character takes one code unit.
         self.assertEqual(
             refused.violations,
@@ -308,7 +308,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         self.assertEqual(
             refused.counts,
             [
-                {"count": 1, "subject": {"kind": "rule", "rule": "bidi-controls@1"}},
+                {"count": 1, "subject": {"kind": "rule", "rule": "direction-overrides@1"}},
                 {"count": 2, "subject": {"kind": "rule", "rule": "space-variants@1"}},
             ],
         )
@@ -403,7 +403,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                 [2, 3],
             ),
         ]
-        with tp.Policy.build(**NO_RULES, actions={"bidi-controls@1": "reject"}, bom="strip") as policy:
+        with tp.Policy.build(**NO_RULES, actions={"direction-overrides@1": "reject"}, bom="strip") as policy:
             for encode, encoding, ingress, span in forms:
                 data = encode(refused_text)
                 with self.subTest(data=ascii(data)):
@@ -460,7 +460,7 @@ class TestTextPolicyBindings(unittest.TestCase):
                 (ctx.exception.status, ctx.exception.resource, ctx.exception.limit, ctx.exception.actual_exact),
                 (tp.STATUS_STORAGE_CAPACITY, "storage", 1, False),
             )
-        with tp.Policy.build(edition=EDITION_ID, actions={"bidi-controls@1": "reject"}) as rejecting:
+        with tp.Policy.build(edition=EDITION_ID, actions={"direction-overrides@1": "reject"}) as rejecting:
             # A policy that repairs nothing produces only the decoded input.
             self.assertEqual(rejecting.options_for_input(4096).output_bytes, 6144)
 
@@ -561,9 +561,9 @@ class TestTextPolicyBindings(unittest.TestCase):
         # A right-to-left override, a zero width space and a Cyrillic letter.
         text = "a\u202eb\u200bc\u0430"
         matched = lambda result: [f["feature"] for f in result.features if f["feature"].startswith(("rule/", "repertoire/"))]
-        listed = tp.inspect(EDITION_ID, text, options, rules=["bidi-controls@1"], packs=False)
-        self.assertEqual(matched(listed), ["rule/bidi-controls@1"])
-        with_packs = tp.inspect(EDITION_ID, text, options, rules=["bidi-controls@1"])
+        listed = tp.inspect(EDITION_ID, text, options, rules=["direction-overrides@1"], packs=False)
+        self.assertEqual(matched(listed), ["rule/direction-overrides@1"])
+        with_packs = tp.inspect(EDITION_ID, text, options, rules=["direction-overrides@1"])
         self.assertIn("repertoire/latin-text@1", matched(with_packs))
         self.assertNotIn("rule/invisibles@1", matched(with_packs))
         self.assertIn("rule/invisibles@1", matched(tp.inspect(EDITION_ID, text, options)))
@@ -710,8 +710,9 @@ class TestTextPolicyBindings(unittest.TestCase):
             pinned = policy.policy_string
             self.assertEqual(
                 pinned.rsplit(":", 1)[0],
-                f"tp1:{EDITION_ID}:greek-text@1+latin-text@1:bidi-controls@1=reject,bom=strip,bytes=0..,"
-                "controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,emoji@1=reject,"
+                f"tp1:{EDITION_ID}:greek-text@1+latin-text@1:bom=strip,bytes=0..,"
+                "controls-except-tab-lf@1=reject,cr@1=repair,detached-marks@1=reject,direction-embeddings@1=reject,"
+                "direction-isolates@1=reject,direction-overrides@1=reject,emoji@1=reject,"
                 "excessive-marks@1=reject,graphemes=..80,ideographic-space@1=reject,invisibles@1=reject,"
                 "non-nfc@1=repair,"
                 "nonstandard-separators@1=reject,object-replacements@1=reject,paste-debris@1=repair,private-use@1=reject,"
@@ -901,7 +902,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         with self.assertRaises(TypeError):
             tp.Policy.build(**commonmark, rules={"line-end-whitespace@1": "permit"})  # type: ignore[call-arg]
         with tp.Policy.build(**commonmark, actions={"line-end-whitespace@1": "permit"}) as policy:
-            self.assertTrue(policy.policy_string.endswith(":b77d12ddfbd4cdbb"))
+            self.assertTrue(policy.policy_string.endswith(":00b1b4ff875f315f"))
         for kwargs in (
             {"actions": [("line-end-whitespace", "permit")]},
             {"limits": [("graphemes", {"max": 80})]},
@@ -944,7 +945,7 @@ class TestTextPolicyBindings(unittest.TestCase):
         options = tp.Options.for_max_input(1024)
         # Two supplementary code points: two code points, four UTF-16 units, eight UTF-8 bytes.
         astral = "\U0001d400\U0001f600"
-        actions = {"space-variants@1": "reject", "bidi-controls@1": "reject"}
+        actions = {"space-variants@1": "reject", "direction-overrides@1": "reject"}
         with tp.Policy.build(**NO_RULES, actions=actions) as policy:
             text = astral + "a\u00a0b" + astral + "\u202e"
             refused = policy.admit(text, options)
@@ -2508,8 +2509,8 @@ class TestTextPolicyField(unittest.TestCase):
         self.assertEqual(
             str(refused.exception),
             "1:4 (bytes 4-5): contains a line break (U+000A LINE FEED (LF)) after 'Ad\u00e4' [line-breaks@1]\n"
-            "2:3 (bytes 7-10): contains a direction control (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al' on line 2 "
-            "[bidi-controls@1]",
+            "2:3 (bytes 7-10): contains a direction override (U+202E RIGHT-TO-LEFT OVERRIDE) after 'Al' on line 2 "
+            "[direction-overrides@1]",
         )
         self.assertEqual(refused.exception.violations[1]["span"], [6, 7])
         with self.assertRaises(tp.FieldRefused) as refused:

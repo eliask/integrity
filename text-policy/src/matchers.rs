@@ -23,6 +23,13 @@ mod emoji;
 mod invisibles;
 mod marks;
 mod non_nfc;
+#[cfg(all(
+    test,
+    feature = "edition-u18",
+    feature = "emoji-data",
+    feature = "ivd-data"
+))]
+mod ownership;
 pub(crate) mod scalars;
 mod separators;
 mod tags;
@@ -46,7 +53,9 @@ pub(crate) use marks::{MAX_CONSECUTIVE_NFD_MARKS, is_ascii_keycap_base};
 pub(crate) use non_nfc::non_nfc_trigger;
 #[cfg(all(test, any(feature = "edition-u18", edition_fixture)))]
 pub(crate) use scalars::is_compatibility_note;
-pub(crate) use scalars::{is_hyphen_variant, is_latin_ligature, is_soft_hyphen};
+pub(crate) use scalars::{
+    direction_control_rule, is_hyphen_variant, is_latin_ligature, is_soft_hyphen,
+};
 pub(crate) use separators::space_variants_trigger;
 pub(crate) use tags::tag_payload_ascii;
 pub(crate) use whitespace::{

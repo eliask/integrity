@@ -289,7 +289,7 @@ int main(void) {
 
     /* Writers. */
     TpPolicy *prose = build("prose@1", 0);
-    TpAdmission *refused = admit(prose, TP_ENCODING_UTF8, TP_STR("Caf\xc3\xa9\xe2\x80\xae"));
+    TpAdmission *refused = admit(prose, TP_ENCODING_UTF8, TP_STR("Caf\xc3\xa9\xe2\x80\xae\x01"));
     writer writers[] = {
         {"tp_admission_json", admission_json, refused, 0},
         {"tp_editions_json", editions_json, NULL, 0},
@@ -554,7 +554,7 @@ int main(void) {
             {TP_ENCODING_UTF16_NATIVE, units, sizeof units / sizeof units[0],
              "\"ingress\":{\"consumed_signature\":null,\"encoding\":\"utf-16\",\"offset_unit\":\"utf16_units\"}"},
         };
-        enum { FORMS = sizeof forms / sizeof forms[0], KEPT = 3 };
+        enum { FORMS = sizeof forms / sizeof forms[0], KEPT = 2 };
         char head[FORMS][1024];
         uint64_t where[FORMS][KEPT][2];
         tp_options_t options = TP_OPTIONS_INIT;
@@ -571,7 +571,7 @@ int main(void) {
             check(status == TP_STATUS_OK && tp_admission_outcome(a) == TP_OUTCOME_REFUSE
                       && tp_admission_refusal_info(a, &info) == TP_STATUS_OK && info.kept == KEPT
                       && tp_admission_json(a, (uint8_t *)json, sizeof json - 1, &json_len) == TP_STATUS_OK,
-                  "each encoding refuses the text with three violations");
+                  "each encoding refuses the text with two violations");
             json[json_len] = '\0';
             const char *ingress = strstr(json, "\"ingress\":");
             check(ingress != NULL && strncmp(ingress, forms[f].ingress, strlen(forms[f].ingress)) == 0,
@@ -592,9 +592,8 @@ int main(void) {
             check(memcmp(where[f], where[0], sizeof where[0]) == 0,
                   "every violation selects the same code points in every encoding");
         }
-        /* U+202E breaks two rules. */
-        check(where[0][0][0] == 3 && where[0][0][1] == 4 && where[0][1][0] == 3 && where[0][1][1] == 4
-                  && where[0][2][0] == 5 && where[0][2][1] == 6,
+        /* U+202E breaks one rule, direction-overrides, and U+0001 another. */
+        check(where[0][0][0] == 3 && where[0][0][1] == 4 && where[0][1][0] == 5 && where[0][1][1] == 6,
               "U+202E is code point 3 and U+0001 code point 5, after the supplementary scalar");
     }
 
