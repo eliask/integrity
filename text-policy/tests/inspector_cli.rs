@@ -9574,3 +9574,350 @@ fn a_missing_policy_file_and_a_misspelt_pack_get_the_next_step() {
         );
     }
 }
+
+/// `text-inspect strings ARGS` over `bytes` on standard input.
+fn strings(args: &[&str], bytes: &[u8]) -> Output {
+    let mut all = vec!["strings"];
+    all.extend_from_slice(args);
+    pipe(&all, bytes)
+}
+
+fn utf16le(text: &str) -> Vec<u8> {
+    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+}
+
+#[test]
+fn strings_finds_utf8_and_utf16_runs_on_each_side_of_their_boundaries() {
+    let mut bytes = b"\x00\x01".to_vec();
+    bytes.extend_from_slice("Hyvää päivää".as_bytes()); // 2..19
+    bytes.extend_from_slice(&utf16le("wide text\0")); // 19..39
+    bytes.extend_from_slice("東京都庁".as_bytes()); // 39..51
+    bytes.push(0xFF);
+    bytes.extend_from_slice("مرحبا بالعالم\0".as_bytes());
+    let out = strings(&["-e", "utf8,utf16le", "--detail"], &bytes);
+    assert_eq!(out.status.code(), Some(0), "{}", shown(&out));
+    // The UTF-8 run takes the first byte of the UTF-16 run, which still stands; the CJK run
+    // starts where the UTF-16 terminator ends, and a malformed byte ends it.
+    assert_eq!(
+        text(&out),
+        "      2 utf-8 Latn: Hyvää päivääw\n     19 utf-16le Latn: wide text\n     39 utf-8 \
+         Hani: 東京都庁\n     52 utf-8 Arab: \\u{0645}\\u{0631}\\u{062D}\\u{0628}\\u{0627} \
+         \\u{0628}\\u{0627}\\u{0644}\\u{0639}\\u{0627}\\u{0644}\\u{0645}\n",
+        "{}",
+        shown(&out)
+    );
+    // UTF-8 alone by default, as GNU reads single bytes by default; ASCII text is never also
+    // shown as the CJK characters its bytes make in UTF-16, nor shifted by one byte.
+    let out = strings(&["-t", "x"], &bytes);
+    assert_eq!(
+        text(&out).lines().map(str::trim_start).collect::<Vec<_>>(),
+        [
+            "2 Hyvää päivääw",
+            "27 東京都庁",
+            "34 \\u{0645}\\u{0631}\\u{062D}\\u{0628}\\u{0627} \\u{0628}\\u{0627}\\u{0644}\\u{0639}\\u{0627}\\u{0644}\\u{0645}"
+        ]
+    );
+    let ascii = b"\0\0plain ascii text, long enough to read as UTF-16 too\0\0";
+    let out = strings(&["-e", "utf8,utf16le,utf16be"], ascii);
+    assert_eq!(
+        text(&out),
+        "plain ascii text, long enough to read as UTF-16 too\n"
+    );
+    let mut wide = b"\0".to_vec();
+    wide.extend_from_slice(&utf16le("hello\0"));
+    // At an odd offset, and read at the even one it makes CJK characters, which no UTF-16 run
+    // holds.
+    let out = strings(&["-e", "utf16le", "-t", "d"], &wide);
+    assert_eq!(text(&out), "      1 hello\n", "{}", shown(&out));
+}
+
+#[test]
+fn strings_escapes_what_can_act_on_a_terminal_and_counts_length_in_characters() {
+    let bytes = "\0invoice\u{202E}fdp.exe\0tab\there\0back\\slash\0\u{1F600} emoji\0".as_bytes();
+    let out = strings(&[], bytes);
+    assert_eq!(
+        text(&out),
+        "invoice\\u{202E}fdp.exe\ntab\\u{0009}here\nback\\\\slash\n\\u{1F600} emoji\n"
+    );
+    let out = strings(
+        &["--raw-unicode"],
+        "\0\u{627}\u{644}\u{639}\u{631}\u{628}\u{64A}\u{629}\0".as_bytes(),
+    );
+    assert_eq!(
+        text(&out),
+        "\u{627}\u{644}\u{639}\u{631}\u{628}\u{64A}\u{629}\n"
+    );
+    assert!(output_is_inert(&out.stdout));
+    // GNU strings -e S passes the raw 0x9B (CSI on an 8-bit terminal) and U+202E through; here
+    // the malformed byte ends a run and the override is escaped.
+    let out = strings(&[], b"ok\x9b2Jcleared screen\0");
+    assert_eq!(text(&out), "2Jcleared screen\n");
+    // Combining marks and format characters do not count toward the minimum: three letters
+    // with accents are three characters, and a direction control adds none.
+    let accents = "\0e\u{301}e\u{301}e\u{301}\0".as_bytes();
+    assert_eq!(text(&strings(&[], accents)), "");
+    assert_eq!(
+        text(&strings(&["-n", "3"], accents)),
+        "e\\u{0301}e\\u{0301}e\\u{0301}\n"
+    );
+    assert_eq!(text(&strings(&[], "\0ab\u{202E}c\0".as_bytes())), "");
+    assert_eq!(text(&strings(&["-n2"], "\0東京\0".as_bytes())), "東京\n");
+    assert_eq!(text(&strings(&[], "\0東京\0".as_bytes())), "");
+}
+
+/// Whether `bytes` hold no control other than LF and no raw character outside printable ASCII
+/// and letters: what a run writes in the text format.
+fn output_is_inert(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok_and(|text| {
+        text.chars().all(|c| {
+            c == '\n' || (!c.is_control() && !matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+        })
+    })
+}
+
+#[test]
+fn strings_judges_each_run_under_a_policy_and_exits_by_the_result() {
+    let bytes = "\0\0invoice\u{202E}fdp.exe\0plain text\0".as_bytes();
+    let out = strings(&["--policy", "source"], bytes);
+    assert_eq!(out.status.code(), Some(1), "{}", shown(&out));
+    assert_eq!(
+        text(&out),
+        "-: source: refused: 1 of 2 runs (1 finding)\n\
+         -:9: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE\n  \
+         in utf-8 run at 2: invoice\\u{202E}fdp.exe\n"
+    );
+    let out = strings(&["--policy", "source", "--format", "jsonl"], bytes);
+    assert_eq!(out.status.code(), Some(1));
+    let records: Vec<Json> = out
+        .stdout
+        .split(|&b| b == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(Json::parse)
+        .collect();
+    assert_eq!(records.len(), 2, "{}", shown(&out));
+    let run = &records[0];
+    assert_eq!(run.field("record").text(), "run");
+    assert_eq!(run.field("offset").num(), 2);
+    assert_eq!(run.field("outcome").text(), "refuse");
+    let violation = &run.field("violations").list()[0];
+    assert_eq!(violation.field("subject").text(), "direction-overrides@1");
+    assert_eq!(
+        violation.field("location").field("span").list(),
+        [Json::Number(9), Json::Number(12)]
+    );
+    let file = &records[1];
+    assert_eq!(file.field("record").text(), "file");
+    assert_eq!(file.field("outcome").text(), "refuse");
+    assert_eq!(file.field("exit").num(), 1);
+    assert_eq!(file.field("runs").num(), 2);
+    assert_eq!(file.field("refused").num(), 1);
+
+    let out = strings(&["--policy", "source"], b"\0clean text only\0");
+    assert_eq!(out.status.code(), Some(0), "{}", shown(&out));
+    assert_eq!(text(&out), "-: source: accepted: 1 run\n");
+    // Without a policy, a listing exits 0 whatever it shows.
+    assert_eq!(strings(&[], bytes).status.code(), Some(0));
+    // Usage, a file over its cap, and an edition this build does not install.
+    assert_eq!(strings(&["-e", "utf32"], bytes).status.code(), Some(2));
+    assert_eq!(strings(&["-n", "0"], bytes).status.code(), Some(2));
+    assert_eq!(strings(&["--format", "json"], bytes).status.code(), Some(2));
+    assert_eq!(
+        strings(&["--input-bytes", "4"], bytes).status.code(),
+        Some(3)
+    );
+    assert_eq!(strings(&["--edition", "u1"], bytes).status.code(), Some(4));
+    // A policy file's path line leaves a file out, as in a policy check.
+    let pin = String::from_utf8(
+        command()
+            .args(["--print-policy-string", "--policy", "source"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    let dir = scratch(
+        "strings-policy-file",
+        &[
+            (".text-policy", format!("{pin}vendor/** skip\n").as_bytes()),
+            ("app", bytes),
+        ],
+    );
+    std::fs::create_dir_all(dir.join("vendor")).unwrap();
+    std::fs::write(dir.join("vendor/lib"), bytes).unwrap();
+    let out = command()
+        .current_dir(&dir)
+        .args(["strings", "--policy", ".text-policy", "app", "vendor/lib"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", shown(&out));
+    assert!(
+        text(&out).starts_with("app: .text-policy: refused: 1 of 2 runs (1 finding)\n"),
+        "{}",
+        shown(&out)
+    );
+    assert!(
+        text(&out).ends_with("vendor/lib: not checked: left out by .text-policy line 2\n"),
+        "{}",
+        shown(&out)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+    let missing = temp_file("strings-missing");
+    let out = command()
+        .args(["strings", missing.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", shown(&out));
+}
+
+#[test]
+fn strings_finds_a_direction_override_planted_in_a_programs_string_table() {
+    // The inspector's own executable, with one of its help sentences changed in place: three
+    // bytes of the string table become U+202E, as a string literal holding one would compile.
+    let mut program = std::fs::read(env!("CARGO_BIN_EXE_text-inspect")).unwrap();
+    let sentence = b"Print the runs of text in any file";
+    let at = program
+        .windows(sentence.len())
+        .position(|window| window == sentence)
+        .unwrap();
+    let planted = at + b"Print the runs".len();
+    program[planted..planted + 3].copy_from_slice("\u{202E}".as_bytes());
+    let dir = scratch("strings-planted", &[("program", &program)]);
+    let out = command()
+        .current_dir(&dir)
+        .args(["strings", "--policy", "source", "program"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", shown(&out));
+    let expected =
+        format!("program:{planted}: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE");
+    assert!(
+        text(&out).lines().any(|line| line == expected),
+        "{}",
+        shown(&out)
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A PNG chunk, with a CRC of zero, which the reader does not check.
+fn png_chunk(kind: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut chunk = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
+    chunk.extend_from_slice(kind);
+    chunk.extend_from_slice(data);
+    chunk.extend_from_slice(&[0; 4]);
+    chunk
+}
+
+/// A stored zip archive of `members`, each a name, whether its UTF-8 flag is set, and content.
+fn zip_archive(members: &[(&[u8], bool, &[u8])], comment: &[u8]) -> Vec<u8> {
+    let le16 = |n: usize| u16::try_from(n).unwrap().to_le_bytes();
+    let le32 = |n: usize| u32::try_from(n).unwrap().to_le_bytes();
+    let mut archive = Vec::new();
+    let mut directory = Vec::new();
+    for &(name, utf8, data) in members {
+        let flags = if utf8 { 0x800 } else { 0 };
+        let local = archive.len();
+        archive.extend_from_slice(b"PK\x03\x04\x14\x00");
+        archive.extend_from_slice(&le16(flags));
+        archive.extend_from_slice(&[0; 10]); // method, time, date, CRC
+        archive.extend_from_slice(&le32(data.len()));
+        archive.extend_from_slice(&le32(data.len()));
+        archive.extend_from_slice(&le16(name.len()));
+        archive.extend_from_slice(&le16(0));
+        archive.extend_from_slice(name);
+        archive.extend_from_slice(data);
+        directory.extend_from_slice(b"PK\x01\x02\x14\x00\x14\x00");
+        directory.extend_from_slice(&le16(flags));
+        directory.extend_from_slice(&[0; 10]);
+        directory.extend_from_slice(&le32(data.len()));
+        directory.extend_from_slice(&le32(data.len()));
+        directory.extend_from_slice(&le16(name.len()));
+        directory.extend_from_slice(&[0; 12]); // extra, comment, disk, attributes
+        directory.extend_from_slice(&le32(local));
+        directory.extend_from_slice(name);
+    }
+    let offset = archive.len();
+    archive.extend_from_slice(&directory);
+    archive.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+    archive.extend_from_slice(&le16(members.len()));
+    archive.extend_from_slice(&le16(members.len()));
+    archive.extend_from_slice(&le32(directory.len()));
+    archive.extend_from_slice(&le32(offset));
+    archive.extend_from_slice(&le16(comment.len()));
+    archive.extend_from_slice(comment);
+    archive
+}
+
+#[test]
+fn strings_reads_png_titles_and_zip_names_by_their_declared_encoding() {
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend(png_chunk(b"IHDR", &[0; 13]));
+    png.extend(png_chunk(b"tEXt", b"Author\0J\xf6rg"));
+    let title_at = png.len() + 8 + b"Title\0\0\0fi\0Otsikko\0".len();
+    png.extend(png_chunk(
+        b"iTXt",
+        "Title\0\0\0fi\0Otsikko\0Loma\u{202E}gpj.exe".as_bytes(),
+    ));
+    png.extend(png_chunk(b"zTXt", b"Comment\0\0x\x9c"));
+    png.extend(png_chunk(b"IEND", b""));
+    let out = strings(&[], &png);
+    assert_eq!(out.status.code(), Some(0), "{}", shown(&out));
+    let listing = text(&out);
+    // A field is shown whatever its length, in its declared encoding (Latin-1 here).
+    assert!(listing.contains("png:tEXt:Author: Jörg\n"), "{listing}");
+    assert!(
+        listing.contains("png:iTXt:Title: Loma\\u{202E}gpj.exe\n"),
+        "{listing}"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("-: not read: png: 1 compressed text chunk"),
+        "{}",
+        shown(&out)
+    );
+    let out = strings(&["--policy", "source"], &png);
+    assert_eq!(out.status.code(), Some(1), "{}", shown(&out));
+    assert!(
+        text(&out).contains(&format!(
+            "-:{}: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE\n  in \
+             png:iTXt:Title (utf-8) at {title_at}: Loma\\u{{202E}}gpj.exe\n",
+            title_at + 4
+        )),
+        "{}",
+        shown(&out)
+    );
+
+    let zip = zip_archive(
+        &[
+            ("readme\u{202E}txt.exe".as_bytes(), true, b"hello"),
+            (b"caf\x82.txt", false, b"x"),
+        ],
+        b"Arkisto",
+    );
+    let out = strings(&[], &zip);
+    let listing = text(&out);
+    // Each name twice, from the local header and the central directory, and a name without
+    // the UTF-8 flag in CP437, where 0x82 is U+00E9.
+    for line in [
+        "zip:local-name: readme\\u{202E}txt.exe",
+        "zip:name: readme\\u{202E}txt.exe",
+        "zip:local-name: café.txt",
+        "zip:name: café.txt",
+        "zip:archive-comment: Arkisto",
+    ] {
+        assert_eq!(
+            listing.lines().filter(|shown| *shown == line).count(),
+            1,
+            "{line}: {listing}"
+        );
+    }
+    let out = strings(&["--policy", "source", "--format", "jsonl"], &zip);
+    assert_eq!(out.status.code(), Some(1), "{}", shown(&out));
+    let sources: Vec<String> = out
+        .stdout
+        .split(|&b| b == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(Json::parse)
+        .filter(|record| record.field("record").text() == "run")
+        .map(|record| record.field("source").text().to_owned())
+        .collect();
+    assert_eq!(sources, ["zip:local-name", "zip:name"]);
+}

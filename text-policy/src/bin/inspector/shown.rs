@@ -145,7 +145,29 @@ pub(super) fn escaped(out: &mut impl Write, c: char) -> fmt::Result {
     match c {
         '\\' => out.write_str("\\\\"),
         ' '..='~' => out.write_char(c),
-        _ => write!(out, "\\u{{{:04X}}}", u32::from(c)),
+        _ => {
+            // `\u{XXXX}`, at least four uppercase hex digits, written without the formatting
+            // machinery, since text in a right-to-left script is all escapes.
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            let code = u32::from(c);
+            let digits = (32 - code.leading_zeros()).div_ceil(4).max(4);
+            let mut buf = *b"\\u{000000}";
+            for i in 0..digits {
+                let nibble = (code >> (4 * (digits - 1 - i))) & 0xF;
+                if let (Some(slot), Some(&digit)) =
+                    (buf.get_mut(3 + i as usize), HEX.get(nibble as usize))
+                {
+                    *slot = digit;
+                }
+            }
+            if let Some(end) = buf.get_mut(3 + digits as usize) {
+                *end = b'}';
+            }
+            out.write_str(
+                std::str::from_utf8(buf.get(..4 + digits as usize).unwrap_or_default())
+                    .unwrap_or_default(),
+            )
+        }
     }
 }
 
