@@ -66,6 +66,8 @@ mod render;
 mod sha256;
 #[path = "inspector/shown.rs"]
 mod shown;
+#[path = "inspector/strings.rs"]
+mod strings;
 #[path = "inspector/terminal.rs"]
 mod terminal;
 #[path = "inspector/write.rs"]
@@ -7915,6 +7917,7 @@ fn main() -> ExitCode {
     let own = match args.first().and_then(|first| first.to_str()) {
         Some("facts") => Some(facts::run(args.iter().skip(1).cloned(), &mut stdout)),
         Some("filter") => Some(filter::run(args.iter().skip(1).cloned(), &mut stdout)),
+        Some("strings") => Some(strings::run(args.iter().skip(1).cloned(), &mut stdout)),
         _ => None,
     };
     if let Some(result) = own {

@@ -8,7 +8,7 @@ use text_policy::{Options, PackId, PresetId, RuleId, WITNESSES};
 
 use super::{
     DEFAULT_FINDINGS, DEFAULT_INPUT_BYTES, DEFAULT_STREAM_REPORT_BYTES,
-    DEFAULT_STREAM_STORAGE_BYTES, REPORT_BYTES_PER_INPUT_BYTE, SCHEMA, facts, filter,
+    DEFAULT_STREAM_STORAGE_BYTES, REPORT_BYTES_PER_INPUT_BYTE, SCHEMA, facts, filter, strings,
 };
 
 /// A help page: the reference, or one operation's page.
@@ -25,11 +25,12 @@ pub(super) enum Topic {
     Target,
     Filter,
     Facts,
+    Strings,
 }
 
 impl Topic {
     /// The pages `help TOPIC` names, in the order the reference lists them.
-    const NAMED: [(&'static str, Self); 10] = [
+    const NAMED: [(&'static str, Self); 11] = [
         ("inspect", Self::Inspect),
         ("measure", Self::Measure),
         ("anatomy", Self::Anatomy),
@@ -40,6 +41,7 @@ impl Topic {
         ("target", Self::Target),
         ("filter", Self::Filter),
         ("facts", Self::Facts),
+        ("strings", Self::Strings),
     ];
 
     pub(super) fn named(name: &str) -> Option<Self> {
@@ -68,6 +70,7 @@ pub(super) fn write(out: &mut impl Write, topic: Topic) -> io::Result<()> {
         Topic::Target => (TARGET, true),
         Topic::Filter => (filter::HELP, false),
         Topic::Facts => (facts::HELP, false),
+        Topic::Strings => (strings::HELP, false),
     };
     out.write_all(page.as_bytes())?;
     if batch {
@@ -337,6 +340,7 @@ Usage:
   text-inspect filter terminal-paste [FILE...]
                                              the same, for text to paste at a prompt
   text-inspect facts --help                  experimental: count what texts contain, in JSON
+  text-inspect strings [FILE...]             the runs of text in any file, shown safely
   text-inspect help [OPERATION]              this page, or one operation's page with examples
 POLICY is --policy PRESET|FILE or --policy-string STRING, changed by --allow,
 --refuse-hidden-deletions, --reject, --repair, --permit, --limit and --bom, or those modifiers

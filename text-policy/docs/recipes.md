@@ -564,6 +564,17 @@ Store the pinned string from `--print-policy-string --policy prose --allow latin
 - **When a pinned policy beats the inspector.** An unconstrained inspection only flags words that mix scripts: it passes a whole word spelled in Cyrillic lookalikes or a single stray Cyrillic letter standing alone. A field policy with writing-system packs (`prose` with `--allow latin-text`) refuses any Cyrillic or Greek letter outright, as well as C1 control characters, stray invisibles, and U+FFFD REPLACEMENT CHARACTER (which no pack covers), so unexpected scripts and lost bytes cannot slip through unnoticed.
 - **When to keep the inspector beside the policy.** `prose` and `label` refuse U+FFFD REPLACEMENT CHARACTER through `replacement-characters`, including unrestricted `prose` (without `--allow`), while `source` leaves U+FFFD to the review ([Replacement characters](policies.md#replacement-characters)). A field that allows both Latin and Cyrillic still passes a mixed-script word such as Cyrillic U+0415 inside `EU`. Running `text-inspect extracted.txt` alongside the policy check catches mixed-script words (`mixed-script-word`) and exits 1.
 
+## Check the text a release artifact carries
+
+A direction control or an invisible character in a string literal survives compilation into a program's string table, and a pull request check that leaves binary files out never sees it. Check the artifact itself, a program, a WebAssembly module, a font or a zip file such as a jar or wheel, and review what is refused:
+
+```sh
+text-inspect strings --policy source target/release/app
+text-inspect strings --policy source --format jsonl dist/app.wasm > strings-refused.jsonl
+```
+
+Each refused run gets its finding at its byte offset and the text around it. Bytes of data sometimes decode as a refused character too, and a program that handles text holds such characters on purpose: in `text-inspect`'s own release build, four of seven refused runs are lookup tables whose bytes C2 AD read as U+00AD SOFT HYPHEN, and the other three are characters it handles, such as U+FEFF. So review the refusals of one release, then compare the `text` of refused runs with the next one's, rather than failing a build on any refusal. Compressed contents are not read: extract a zip member or decompress a tarball first. [Find the text in any file](inspector.md#find-the-text-in-any-file)
+
 ## Clean pasted text
 
 Text copied from a PDF or a word processor can carry characters a field refuses, such as END OF TEXT (U+0003), FORM FEED, a Word line break (VERTICAL TAB) or a LINE SEPARATOR (U+2028). Check it against the field's policy first: a refusal ends with the `text-inspect clean` command that fixes what it names. A control inside a line, such as END OF TEXT, may have stood for a character, so the command writes a space there and says how to write the character instead. For the clipboard, go through files, so that a refusal leaves the clipboard as it was: check the pasted file, run the command it suggests with `-o`, and copy the result only when that succeeds:

@@ -251,6 +251,43 @@ text-inspect facts --manifest
 - **Bounds.** A samples run keeps every sample ID to refuse duplicates, and a summary keeps one entry per stratum. `--max-ids` (default 1,000,000), `--max-id-bytes` (default 67,108,864) and `--max-strata` (default 4,096, also checked when merging) bound them. Exceeding one exits 2 with a message naming the bound.
 - **Scalar inventory.** `--inventory` inspects every Unicode scalar value alone, and `--ranges ID` lists one population. [Coverage audit](../coverage/u18.0r1/audit.md)
 
+## Find the text in any file
+
+`text-inspect strings FILE` prints the runs of text in any file, a program, a font, a PDF or an archive, as GNU `strings` does, but decoded as UTF-8, so Finnish, Arabic and CJK text stays whole, and written so that nothing in it can act on a terminal. Add `--policy source` to check every run as a field, for example the string literals a release artifact carries, since a U+202E RIGHT-TO-LEFT OVERRIDE in a string literal survives compilation into the program's string table: only refused runs are printed, each finding at its byte offset in the file, and the exit status is 1 when a run is refused.
+
+```sh
+text-inspect strings -t x app.wasm
+text-inspect strings --detail font.ttf
+text-inspect strings --policy source target/release/app
+text-inspect strings --format jsonl -e utf8,utf16le setup.exe
+```
+
+A planted U+202E, then an 8-bit CSI control (0x9B), in a string table:
+
+```sh
+printf 'invoice\342\200\256fdp.exe\0\0\0ok\2332Jcleared screen\0' > hazard.bin
+text-inspect strings --policy source hazard.bin
+```
+
+```text
+hazard.bin: source: refused: 1 of 2 runs (1 finding)
+hazard.bin:7: error[direction-overrides]: U+202E RIGHT-TO-LEFT OVERRIDE
+  in utf-8 run at 0: invoice\u{202E}fdp.exe
+```
+
+GNU `strings -e S hazard.bin` passes both through raw: a display that applies the bidirectional algorithm shows the first as `invoiceexe.pdf`, and a terminal in 8-bit mode reads 0x9B `2J` as clear screen. `text-inspect strings` without a policy prints `invoice\u{202E}fdp.exe` and `2Jcleared screen`, since the malformed 0x9B ends a run.
+
+- **Runs.** A run is a stretch of the file that decodes, with no control character other than TAB, no noncharacter and no unassigned code point; a malformed byte ends it. It is printed when it holds at least `-n` characters (default 4), counted in scalars, not bytes, and without combining marks or format characters: `e` with U+0301 COMBINING ACUTE ACCENT counts 1, a joiner or a direction control counts 0, so a hazard cannot lengthen a run enough to be shown. GNU `strings -e S` counts bytes instead: two CJK ideographs (6 bytes) pass its default of 4, and so does `ab` with a direction control (5 bytes). A run over 65,536 bytes is printed in pieces.
+- **Shown safely.** Each run is one line in the inspector's escaped notation: characters that act or hide, such as direction controls, zero width and other format characters and private-use characters, are written `\u{202E}`, and so are TAB and, unless `--raw-unicode`, combining marks, emoji and right-to-left letters, whose display terminals disagree on; a backslash is written `\\`.
+- **Lines.** By default a line is the run alone, as GNU writes it; `-t d`, `-t o` or `-t x` puts its byte offset first, `-f` the file name, and `--detail` writes `OFFSET ENCODING SCRIPTS: TEXT`, where SCRIPTS are the ISO 15924 codes of its letters in order of first appearance, such as `Hira+Hani`, or `Zyyy` when it has none.
+- **JSON Lines.** `--format jsonl` writes one object per run, `{"schema":10,"operation":"strings","record":"run",...}` with `path`, `offset` and `end` (bytes in the file), `encoding`, `source` for a field, `scripts`, `length` (the counted characters) and `text` in the escaped notation; with a policy, only refused runs, each with `outcome` `refuse` and its `violations`, whose locations are byte offsets in the file. Then comes one object per file, `"record":"file"`, with `label`, `edition`, `outcome` (`complete` without a policy, `pass`, `refuse`, `stopped`, `skipped`, `not-evaluated` or `unreadable`), `exit`, `runs`, `refused` and `not_read`.
+- **Fields.** Text fields a file format declares are read by their declared encoding, whatever their length, labelled with their source and judged like any other run, because viewers, file managers and `unzip -l` show them: PNG `tEXt` (Latin-1) and uncompressed `iTXt` (UTF-8), as `png:iTXt:Title`; zip member names and comments from the central directory and from each local header, in UTF-8 when the entry's flag says so and CP437 otherwise, the Info-ZIP Unicode path that `unzip` shows instead of the name, and the archive comment, in UTF-8 when it decodes and CP437 otherwise, as `zip:name`, which covers jar, wheel and Office files; and the `name` table of a TrueType, OpenType or collection font, in UTF-16BE, as `font:name:family`. The scan reads the bytes between fields, so a name is not printed twice. Fields are read one level deep: a zip inside a zip is scanned as bytes.
+- **UTF-16.** `-e utf16le` and `-e utf16be` also read UTF-16, at both byte alignments. Any two bytes of data decode as some UTF-16 character, so a UTF-16 run holds only what UTF-16 text is made of: letters of one script other than Han, Hiragana, Katakana, Hangul, Bopomofo and Yi, whose characters fill most of the code space, marks of that script, and ASCII, Latin-1 and general punctuation, digits and spaces. At least half its counted characters must be letters, and a run in a script other than Latin must end at U+0000, as a C string does. It is not printed where a UTF-8 run stands, beyond a byte at each end, since ASCII read two bytes at a time makes CJK characters, nor when most of its characters end in 00, which is ASCII in the other byte order; of two overlapping UTF-16 runs, the longer is printed. On an 11.8 MB program (uutils coreutils) it prints 2,608 UTF-16 lines, where GNU `strings -e l` and `-e b` print 2,456, most of them data in both. UTF-16 text in CJK scripts is not found this way; read such a file with `text-inspect --encoding utf16le`. 32-bit text (GNU's `-e L` and `-e B`) is not read.
+- **Flags from GNU strings.** `-n`, `-t` and `-f` mean what they mean there; `-e` names encodings instead of byte widths; `-a` is not needed, since the whole file is always read.
+- **Policy files.** With `--policy FILE`, a path line of a policy file chooses the policy for each `FILE`, or leaves it out (outcome `skipped`), as in a policy check. Runs are checked one by one, so a rule that reads the text around a character sees only its run.
+
+Not read, and named on standard error as not read where the file has them: compressed text, which is most of a PDF's text, PNG `zTXt` and compressed `iTXt` chunks, zip member contents, WOFF fonts and gzip files such as npm tarballs, since reading them needs a decompressor; zip64 directories; and Mac Roman font names, which are scanned as other bytes are. To read a member, extract it first: `unzip -p app.jar META-INF/MANIFEST.MF | text-inspect strings -`. Bytes of data that happen to decode as letters are printed as runs, as GNU prints them; on programs and compressed data that is somewhat more than GNU prints, since valid UTF-8 sequences add to what ASCII alone would show. Each input is read whole, up to `--input-bytes` (default 1,073,741,824); a larger one is not read. Exit 0 means complete, and with a policy, every run accepted; 1 a run refused; 2 a usage or I/O error; 3 an input over `--input-bytes` or a run the check could not finish; 4 an edition this build does not install.
+
 ## Outcomes and exit codes
 
 Each conclusion has its own outcome, which JSON gives as `outcome` and the human headline as its verdict.
